@@ -42,10 +42,15 @@ func openPrinter(printer models.PrinterSettings) (printerTransport, error) {
 	return net.Dial("tcp", fmt.Sprintf("%s:9100", printer.Host))
 }
 
+// listPrinters is the OS-specific printer discovery used by
+// ListAvailablePrinters. It is a variable so tests can exercise the error and
+// empty-result handling.
+var listPrinters = listUSBPrinters
+
 // ListAvailablePrinters returns the OS printer queues and USB devices that can
 // be selected for USB printing.
 func ListAvailablePrinters() (PrinterDiscovery, error) {
-	printers, err := listUSBPrinters()
+	printers, err := listPrinters()
 	if err != nil {
 		return PrinterDiscovery{}, err
 	}

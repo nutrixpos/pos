@@ -155,3 +155,31 @@ func TestGetCategoriesHandler_DanglingProduct(t *testing.T) {
 	rec := doRequest(t, router, http.MethodGet, "/api/categories", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
+
+func TestGetAvailableLanguagesHandler_BrokenFile(t *testing.T) {
+	dir := t.TempDir()
+	langDir := filepath.Join(dir, "assets", "core", "languages")
+	require.NoError(t, os.MkdirAll(langDir, 0o755))
+	if err := os.Symlink(filepath.Join(langDir, "missing.json"), filepath.Join(langDir, "broken.json")); err != nil {
+		t.Skipf("symlinks are not supported: %v", err)
+	}
+	t.Chdir(dir)
+
+	env := newHandlerEnv(t)
+	router := mux.NewRouter()
+	router.HandleFunc("/api/languages", GetAvailableLanguages(env.Config, env.Logger)).Methods(http.MethodGet)
+
+	rec := doRequest(t, router, http.MethodGet, "/api/languages", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestGetLanguageHandler_NoAssets(t *testing.T) {
+	t.Chdir(t.TempDir())
+	env := newHandlerEnv(t)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/languages/{code}", GetLanguage(env.Config, env.Logger)).Methods(http.MethodGet)
+
+	rec := doRequest(t, router, http.MethodGet, "/api/languages/en", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}

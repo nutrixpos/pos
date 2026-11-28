@@ -113,3 +113,22 @@ func TestNewBrowserContext(t *testing.T) {
 	)
 	assert.Error(t, err)
 }
+
+func TestLookupBrowser_Directory(t *testing.T) {
+	_, err := lookupBrowser(t.TempDir())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is a directory")
+}
+
+func TestNewBrowserContext_NoSandbox(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "browser")
+	require.NoError(t, os.WriteFile(path, nil, 0o755))
+
+	ctx, cancel, err := newBrowserContext(
+		config.Config{Printing: config.PrintingConfig{NoSandbox: true}},
+		models.PrintingSettings{BrowserPath: path},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, ctx)
+	cancel()
+}

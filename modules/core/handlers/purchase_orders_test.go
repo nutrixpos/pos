@@ -74,6 +74,10 @@ func TestReceivePurchaseOrderHandler(t *testing.T) {
 	// Receiving again must fail.
 	rec = doRequest(t, router, http.MethodPost, "/api/purchase-orders/"+created.Data.Id+"/receive", "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// A malformed receive body is rejected before the service is called.
+	rec = doRequest(t, router, http.MethodPost, "/api/purchase-orders/"+created.Data.Id+"/receive", "{")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestCancelPurchaseOrderHandler(t *testing.T) {

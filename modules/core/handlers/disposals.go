@@ -115,7 +115,7 @@ func InsertDisposal(config config.Config, logger logger.ILogger) http.HandlerFun
 	return func(w http.ResponseWriter, r *http.Request) {
 
 		request := struct {
-			Data interface{} `json:"data"`
+			Data json.RawMessage `json:"data"`
 		}{}
 
 		err := json.NewDecoder(r.Body).Decode(&request)
@@ -124,49 +124,53 @@ func InsertDisposal(config config.Config, logger logger.ILogger) http.HandlerFun
 			return
 		}
 
-		if material_disposal, ok := request.Data.(models.MaterialDisposal); ok {
-			recipeService := services.DisposalService{
-				Logger: logger,
-				Config: config,
-			}
-
-			user_id := "0"
-			if config.Zitadel.Enabled {
-				user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-			}
-
-			err = recipeService.AddMaterialDisposal(material_disposal, user_id)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-
-			w.WriteHeader(http.StatusCreated)
+		var probe struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(request.Data, &probe); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
-		if product_disposal, ok := request.Data.(models.ProductDisposal); ok {
-			recipeService := services.DisposalService{
-				Logger: logger,
-				Config: config,
-			}
+		disposalService := services.DisposalService{
+			Logger: logger,
+			Config: config,
+		}
 
-			user_id := "0"
-			if config.Zitadel.Enabled {
-				user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-			}
+		user_id := "0"
+		if config.Zitadel.Enabled {
+			user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
+		}
 
-			err = recipeService.AddProductDisposal(product_disposal, user_id)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+		switch probe.Type {
+		case models.TypeDisposalMaterial:
+			var material_disposal models.MaterialDisposal
+			if err := json.Unmarshal(request.Data, &material_disposal); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
 
-			w.WriteHeader(http.StatusCreated)
+			if err := disposalService.AddMaterialDisposal(material_disposal, user_id); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		case models.TypeDisposalProduct:
+			var product_disposal models.ProductDisposal
+			if err := json.Unmarshal(request.Data, &product_disposal); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+
+			if err := disposalService.AddProductDisposal(product_disposal, user_id); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		default:
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 
-		w.WriteHeader(http.StatusBadRequest)
+		w.WriteHeader(http.StatusCreated)
 	}
 }
 

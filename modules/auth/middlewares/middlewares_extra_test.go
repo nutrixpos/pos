@@ -76,3 +76,16 @@ func TestZitadelAuth_AllowAnyOfRoles_EnabledNoHeader(t *testing.T) {
 	rec = serve(t, handler, "")
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
+
+func TestInternalAuth_AllowAnyOfRoles_Disabled(t *testing.T) {
+	cfg := testConfig()
+	cfg.Auth.Enabled = false
+	auth := NewInternalAuth(cfg, NewJWTUtil("test-secret", 24))
+
+	handler := auth.AllowAnyOfRoles(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
+	}), "admin")
+
+	rec := serve(t, handler, "")
+	assert.Equal(t, http.StatusTeapot, rec.Code)
+}

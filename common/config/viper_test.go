@@ -98,3 +98,13 @@ func TestViperConfig_MissingFile(t *testing.T) {
 	_, err := vc.GetConfig()
 	assert.Error(t, err)
 }
+
+func TestConfigFactory_UnknownType(t *testing.T) {
+	cfg := ConfigFactory("unknown", filepath.Join(t.TempDir(), "nope.yaml"), discardLogger{})
+	assert.Empty(t, cfg.Databases)
+}
+
+func TestConfigFactory_MissingFile(t *testing.T) {
+	cfg := ConfigFactory("viper", filepath.Join(t.TempDir(), "nope.yaml"), discardLogger{})
+	assert.Empty(t, cfg.Databases)
+}

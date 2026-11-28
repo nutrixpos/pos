@@ -166,6 +166,10 @@ func TestGetOrdersHandler(t *testing.T) {
 	// defaults + negative state filter
 	rec = doRequest(t, router, http.MethodGet, "/api/orders?filter[state]=!finished", "")
 	require.Equal(t, http.StatusOK, rec.Code)
+
+	// positive boolean filters
+	rec = doRequest(t, router, http.MethodGet, "/api/orders?filter[is_paid]=true&filter[is_pay_later]=true", "")
+	require.Equal(t, http.StatusOK, rec.Code)
 }
 
 func TestStartOrderHandler(t *testing.T) {
