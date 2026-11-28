@@ -2,6 +2,8 @@ package services
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -165,4 +167,53 @@ func TestCheckExpirationDates(t *testing.T) {
 	notifier := &fakeNotification{}
 	CheckExpirationDates(env.Logger, env.Config, notifier)
 	assert.Contains(t, notifier.topics, "expire_soon")
+}
+
+func TestCheckExpirationDates_DecodeError(t *testing.T) {
+	env := newServiceEnv(t)
+	env.Config.Databases[0].Name = env.Config.Databases[0].Database
+	// A malformed entries field makes cursor.Decode fail and the job return early.
+	seedServiceDoc(t, env, "materials", map[string]interface{}{"id": "bad", "entries": "not-a-list"})
+
+	notifier := &fakeNotification{}
+	CheckExpirationDates(env.Logger, env.Config, notifier)
+	assert.NotContains(t, notifier.topics, "expire_soon")
+}
+
+func TestLanguageService_GetLanguage_SkipsDirsAndBadFiles(t *testing.T) {
+	dir := t.TempDir()
+	langDir := filepath.Join(dir, "assets", "core", "languages")
+	require.NoError(t, os.MkdirAll(filepath.Join(langDir, "sub"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(langDir, "bad.json"), []byte("{not json"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(langDir, "good.json"), []byte(`{"code":"xx","language":"Test"}`), 0o644))
+	t.Chdir(dir)
+
+	env := newServiceEnv(t)
+	svc := LanguageService{Logger: env.Logger, Config: env.Config}
+
+	lang, err := svc.GetLanguage("xx")
+	require.NoError(t, err)
+	assert.Equal(t, "xx", lang.Code)
+
+	// Unknown code returns the zero value without error.
+	lang, err = svc.GetLanguage("zz")
+	require.NoError(t, err)
+	assert.Empty(t, lang.Code)
+}
+
+func TestLanguageService_GetLanguage_BrokenFile(t *testing.T) {
+	dir := t.TempDir()
+	langDir := filepath.Join(dir, "assets", "core", "languages")
+	require.NoError(t, os.MkdirAll(langDir, 0o755))
+	if err := os.Symlink(filepath.Join(langDir, "missing.json"), filepath.Join(langDir, "broken.json")); err != nil {
+		t.Skipf("symlinks are not supported: %v", err)
+	}
+	t.Chdir(dir)
+
+	env := newServiceEnv(t)
+	svc := LanguageService{Logger: env.Logger, Config: env.Config}
+
+	lang, err := svc.GetLanguage("en")
+	require.NoError(t, err)
+	assert.Empty(t, lang.Code)
 }

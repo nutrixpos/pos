@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
@@ -216,4 +217,64 @@ func TestLanguageHandlers(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "no-store, no-cache, must-revalidate", rec.Header().Get("Cache-Control"))
 	assert.Contains(t, rec.Body.String(), `"en"`)
+}
+
+func TestCustomerHandlers_PaginationDefaults(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "customers", models.Customer{Id: "c-1", Name: "Alice"})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/customers", GetCustomers(env.Config, env.Logger, testHandlerSettings())).Methods(http.MethodGet)
+	router.HandleFunc("/api/customers/{id}", UpdateCustomer(env.Config, env.Logger)).Methods(http.MethodPatch)
+
+	rec := doRequest(t, router, http.MethodGet, "/api/customers", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var list []models.Customer
+	decodeData(t, rec, &list)
+	assert.Len(t, list, 1)
+
+	// Updating a missing customer is a no-op update followed by a failed read.
+	rec = doRequest(t, router, http.MethodPatch, "/api/customers/missing",
+		jsonBody(t, map[string]interface{}{"data": models.Customer{Name: "Ghost"}}))
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestCategoryHandlers_ProductSubstitution(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "p-2", Name: "Pizza"})
+	seed(t, env, "categories", models.Category{Id: "c-2", Name: "Mains", Products: []models.Product{{Id: "p-2"}}})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/categories", GetCategories(env.Config, env.Logger)).Methods(http.MethodGet)
+	router.HandleFunc("/api/categories", UpdateCategory(env.Config, env.Logger)).Methods(http.MethodPatch)
+
+	rec := doRequest(t, router, http.MethodGet, "/api/categories", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var list []models.Category
+	decodeData(t, rec, &list)
+	require.Len(t, list, 1)
+	require.Len(t, list[0].Products, 1)
+	assert.Equal(t, "Pizza", list[0].Products[0].Name)
+
+	rec = doRequest(t, router, http.MethodPatch, "/api/categories", "{")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestSettingsHandlers_ErrorPaths(t *testing.T) {
+	env := newHandlerEnv(t)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/settings", UpdateSettings(env.Config, env.Logger)).Methods(http.MethodPost)
+	router.HandleFunc("/api/settings", GetSettings(env.Config, env.Logger)).Methods(http.MethodGet)
+
+	rec := doRequest(t, router, http.MethodPost, "/api/settings", "{")
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Drop the settings document so GetSettings cannot decode one.
+	_, err := env.Client.Database(env.Config.Databases[0].Database).Collection("settings").
+		DeleteMany(context.Background(), map[string]interface{}{})
+	require.NoError(t, err)
+
+	rec = doRequest(t, router, http.MethodGet, "/api/settings", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }

@@ -168,6 +168,17 @@ func TestBackupHandlerErrorPaths(t *testing.T) {
 	rec = serve(t, router, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 
+	// A well-formed multipart body without a file field is rejected.
+	var noFile bytes.Buffer
+	writer := multipart.NewWriter(&noFile)
+	require.NoError(t, writer.WriteField("sections", "products"))
+	require.NoError(t, writer.Close())
+	req, err := http.NewRequest(http.MethodPost, "/api/backups/import", &noFile)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec = serve(t, router, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
 	seed(t, env, "materials", models.Material{Id: "mat-keep", Name: "Keep"})
 	zipPath := buildBackupHandlerZip(t, env)
 

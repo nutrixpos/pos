@@ -76,3 +76,36 @@ func TestCancelPurchaseOrderHandler_Success(t *testing.T) {
 	rec = doRequest(t, router, http.MethodPost, "/api/purchase-orders/missing/cancel", "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+func TestPurchaseOrderHandlers_PaginationDefaults(t *testing.T) {
+	env := newHandlerEnv(t)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/purchase-orders", GetPurchaseOrders(env.Config, env.Logger)).Methods(http.MethodGet)
+	router.HandleFunc("/api/grns", GetGRNs(env.Config, env.Logger)).Methods(http.MethodGet)
+	router.HandleFunc("/api/grns/{id}", GetGRN(env.Config, env.Logger)).Methods(http.MethodGet)
+
+	rec := doRequest(t, router, http.MethodGet, "/api/purchase-orders", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	rec = doRequest(t, router, http.MethodGet, "/api/grns", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	rec = doRequest(t, router, http.MethodGet, "/api/grns/missing", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestCreatePurchaseOrderHandler_ServiceError(t *testing.T) {
+	env := newHandlerEnv(t)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/purchase-orders", CreatePurchaseOrder(env.Config, env.Logger)).Methods(http.MethodPost)
+
+	// An item referencing a missing material makes the service fail.
+	rec := doRequest(t, router, http.MethodPost, "/api/purchase-orders",
+		jsonBody(t, map[string]interface{}{"data": models.PurchaseOrder{
+			Supplier: "Acme",
+			Items:    []models.PurchaseOrderItem{{MaterialId: "missing", Quantity: 1, PurchasePrice: 1}},
+		}}))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
