@@ -135,6 +135,7 @@ const new_cateogry_product_dialog = ref(false)
 const categories = ref<any[]>([])
 const categoriesTableTotalRecords = ref(0)
 const isCategoriesTableLoading = ref(false)
+let pendingCategoryRequests = 0
 const categoriesTableRowsPerPage = ref(50)
 const categoryAddDialog = ref(false)
 
@@ -245,13 +246,29 @@ const confirmDeleteCategory = (event,category_id) => {
 
 
 const newCategoryAddProduct = (product: any) => {
-    product.index = new_category.value.products ?  new_category.value.products.length : 0
-    new_category.value.products? new_category.value.products.push(product) : new_category.value.products = [product]
+    const products: { id?: string }[] = new_category.value.products ?? []
+    if (products.some((p) => p.id === product.id)) {
+        return
+    }
+    product.index = products.length
+    if (new_category.value.products) {
+        new_category.value.products.push(product)
+    } else {
+        new_category.value.products = [product]
+    }
 }
 
 const addEdittedProduct = (product: any) => {
-    product.index = categoryToEdit.value.products ?  categoryToEdit.value.products.length : 0
-    categoryToEdit.value.products? categoryToEdit.value.products.push(product) : categoryToEdit.value.products = [product]
+    const products: { id?: string }[] = categoryToEdit.value.products ?? []
+    if (products.some((p) => p.id === product.id)) {
+        return
+    }
+    product.index = products.length
+    if (categoryToEdit.value.products) {
+        categoryToEdit.value.products.push(product)
+    } else {
+        categoryToEdit.value.products = [product]
+    }
 }
 
 const getCategories = (first=0,rows=categoriesTableRowsPerPage.value) => {
@@ -263,6 +280,7 @@ const getCategories = (first=0,rows=categoriesTableRowsPerPage.value) => {
 
     const page_number = Math.ceil((first/rows))
 
+    pendingCategoryRequests++
     isCategoriesTableLoading.value = true
 
     axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/categories?page[number]=${page_number}&page[size]=${rows}`, {
@@ -278,7 +296,8 @@ const getCategories = (first=0,rows=categoriesTableRowsPerPage.value) => {
         toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to fetch categories' });
     })
     .finally(() => {
-        isCategoriesTableLoading.value = false;
+        pendingCategoryRequests--;
+        isCategoriesTableLoading.value = pendingCategoryRequests > 0;
     });
 
     }

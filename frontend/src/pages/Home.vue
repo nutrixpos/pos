@@ -1089,11 +1089,12 @@ const init = async () => {
 
     try {
         // Keep the loading overlay visible until both the settings/language pack
-        // and the categories (with their products) are available.
-        await Promise.all([loadSettings(), getCategories()])
-    } catch (err) {
-        console.log(err)
-        toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to load categories', group: 'br' })
+        // and the categories (with their products) have settled.
+        const [, categoriesResult] = await Promise.allSettled([loadSettings(), getCategories()])
+        if (categoriesResult.status === 'rejected') {
+            console.log(categoriesResult.reason)
+            toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to load categories', group: 'br' })
+        }
     } finally {
         loading.value = false
     }

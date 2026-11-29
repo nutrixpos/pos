@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"regexp"
 	"sync"
 	"time"
 
@@ -250,14 +251,14 @@ func (rs *RecipeService) GetProducts(params GetProductsParams) (products []model
 
 	collection := client.Database(rs.Config.Databases[0].Database).Collection("recipes")
 	findOptions := options.Find()
-	findOptions.SetSort(bson.M{"name": 1})
+	findOptions.SetSort(bson.D{{Key: "name", Value: 1}, {Key: "_id", Value: 1}})
 	findOptions.SetSkip(int64((params.PageNumber - 1) * params.PageSize))
 	findOptions.SetLimit(int64(params.PageSize))
 
 	filter := bson.M{}
 	if params.Search != "" {
 		filter["name"] = bson.M{
-			"$regex": fmt.Sprintf("(?i).*%s.*", params.Search),
+			"$regex": fmt.Sprintf("(?i).*%s.*", regexp.QuoteMeta(params.Search)),
 		}
 	}
 	if len(params.ExcludeIDs) > 0 {
@@ -601,6 +602,10 @@ func (rs *RecipeService) recipeAvailability(ctx context.Context, recipeID string
 	}
 
 	for !satisfied {
+		if err := ctx.Err(); err != nil {
+			return dto.RecipeAvailability{}, err
+		}
+
 		satisfied = true
 		temp_component_requirements := make(map[string]float64)
 		temp_component_inventory := make(map[string]float64)

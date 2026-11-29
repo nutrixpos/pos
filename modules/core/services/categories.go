@@ -194,13 +194,26 @@ func (cs *CategoryService) getProductsByIDs(ctx context.Context, db *mongo.Datab
 			return nil, err
 		}
 
-		var products []models.Product
-		if err := cursor.All(ctx, &products); err != nil {
-			return nil, err
+		for cursor.Next(ctx) {
+			var product models.Product
+			if err := cursor.Decode(&product); err != nil {
+				cs.Logger.Warning(fmt.Sprintf(
+					"skipping recipe in batch [%d:%d]: failed to decode: %v",
+					start, end, err,
+				))
+				continue
+			}
+
+			productsByID[product.Id] = product
 		}
 
-		for _, product := range products {
-			productsByID[product.Id] = product
+		iterErr := cursor.Err()
+		closeErr := cursor.Close(ctx)
+		if iterErr != nil {
+			return nil, iterErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
 		}
 	}
 

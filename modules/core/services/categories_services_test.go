@@ -9,6 +9,7 @@ import (
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 type recordingLogger struct {
@@ -59,6 +60,24 @@ func TestCategoryService_GetCategories_LoadsProducts(t *testing.T) {
 	require.Len(t, categories[0].Products, 2)
 	assert.Equal(t, "Pizza", categories[0].Products[0].Name)
 	assert.Equal(t, "Pasta", categories[0].Products[1].Name)
+}
+
+func TestCategoryService_getProductsByIDs_SkipsUndecodableRecipes(t *testing.T) {
+	env := newServiceEnv(t)
+	db := env.Client.Database(env.Config.Databases[0].Database)
+
+	seedServiceDoc(t, env, "recipes", models.Product{Id: "good-1", Name: "Pizza", Price: 10})
+	seedServiceDoc(t, env, "recipes", bson.M{"id": "bad-1", "name": "Broken", "price": "not-a-number"})
+
+	log := &recordingLogger{}
+	svc := CategoryService{Logger: log, Config: env.Config}
+
+	got, err := svc.getProductsByIDs(context.Background(), db, []string{"good-1", "bad-1"})
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Contains(t, got, "good-1")
+	require.Len(t, log.warnings, 1)
+	assert.Contains(t, log.warnings[0], "failed to decode")
 }
 
 func TestCategoryService_GetCategories_LargeCatalogue(t *testing.T) {

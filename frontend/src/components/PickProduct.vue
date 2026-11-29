@@ -1,5 +1,9 @@
 <template>
     <div>
+        <div v-if="loadError" class="flex align-items-center gap-2 mb-2">
+            <span class="text-red-500">{{ loadError }}</span>
+            <Button label="Retry" icon="pi pi-refresh" severity="secondary" size="small" @click="retryLoad" />
+        </div>
         <DataTable :value="products" :lazy="true" :totalRecords="totalRecords" :loading="loading" :first="first"
             paginator :rows="rowsPerPage" :rowsPerPageOptions="[50, 100, 500]" @page="onPage"
             stripedRows tableStyle="min-width: 50rem" class="w-full pr-5">
@@ -40,6 +44,7 @@ import auth from '../services/auth';
 
 const products = ref([])
 const loading = ref(false)
+const loadError = ref('')
 const totalRecords = ref(0)
 const rowsPerPage = ref(50)
 const first = ref(0)
@@ -47,6 +52,7 @@ const search = ref('')
 
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let abortController: AbortController | null = null
+let lastRequest = { pageNumber: 1, pageSize: rowsPerPage.value, searchTerm: '' }
 
 
 type ProductOption = {
@@ -68,7 +74,9 @@ const returnProduct = (product: ProductOption) => {
 
 
 const loadProducts = (pageNumber = 1, pageSize = rowsPerPage.value, searchTerm = search.value) => {
+    lastRequest = { pageNumber, pageSize, searchTerm }
     loading.value = true
+    loadError.value = ''
 
     if (abortController) {
         abortController.abort()
@@ -89,19 +97,34 @@ const loadProducts = (pageNumber = 1, pageSize = rowsPerPage.value, searchTerm =
         signal: controller.signal
     })
     .then((response) => {
+        if (abortController !== controller) {
+            return
+        }
         products.value = response.data.data
         totalRecords.value = response.data.meta?.total_records ?? 0
     })
     .catch((err) => {
-        if (!axios.isCancel(err)) {
-            console.log(err)
+        if (axios.isCancel(err)) {
+            return
         }
+        if (abortController !== controller) {
+            return
+        }
+        console.log(err)
+        products.value = []
+        totalRecords.value = 0
+        loadError.value = 'Failed to load products.'
     })
     .finally(() => {
         if (abortController === controller) {
             loading.value = false
         }
     })
+}
+
+
+const retryLoad = () => {
+    loadProducts(lastRequest.pageNumber, lastRequest.pageSize, lastRequest.searchTerm)
 }
 
 

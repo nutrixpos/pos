@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/nutrixpos/pos/common"
@@ -24,6 +26,8 @@ type GetCustomersParams struct {
 	PageNumber int
 	// Rows is to set the desired row count limit.
 	PageSize int
+	// Search is a case-insensitive substring matched against the customer name.
+	Search string
 }
 
 func (cs CustomersService) GetCustomers(params GetCustomersParams) (customers []models.Customer, customers_count int, err error) {
@@ -44,7 +48,14 @@ func (cs CustomersService) GetCustomers(params GetCustomersParams) (customers []
 	findOptions.SetSkip(int64((params.PageNumber - 1) * params.PageSize))
 	findOptions.SetLimit(int64(params.PageSize))
 
-	cursor, err := collection.Find(ctx, bson.M{}, findOptions)
+	filter := bson.M{}
+	if params.Search != "" {
+		filter["name"] = bson.M{
+			"$regex": fmt.Sprintf("(?i).*%s.*", regexp.QuoteMeta(params.Search)),
+		}
+	}
+
+	cursor, err := collection.Find(ctx, filter, findOptions)
 	if err != nil {
 		return customers, customers_count, err
 	}
@@ -59,7 +70,7 @@ func (cs CustomersService) GetCustomers(params GetCustomersParams) (customers []
 		customers = append(customers, customer)
 	}
 
-	count, err := collection.CountDocuments(ctx, bson.M{})
+	count, err := collection.CountDocuments(ctx, filter)
 	if err != nil {
 		return customers, customers_count, err
 	}

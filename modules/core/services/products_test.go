@@ -227,12 +227,13 @@ func TestRecipeService_GetProducts_ExcludeIDs(t *testing.T) {
 	require.Len(t, products, 2)
 	assert.ElementsMatch(t, []string{"p-a", "p-c"}, []string{products[0].Id, products[1].Id})
 
-	// Exclusions combine with the name search.
+	// Exclusions combine with the name search. Bravo does not match the
+	// search, so it only stays hidden if the search filter is applied.
 	products, total, err = svc.GetProducts(GetProductsParams{
 		PageNumber: 1,
 		PageSize:   10,
-		Search:     "a",
-		ExcludeIDs: []string{"p-a", "p-b"},
+		Search:     "ha",
+		ExcludeIDs: []string{"p-a"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), total)
