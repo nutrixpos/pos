@@ -53,6 +53,8 @@ func GetCustomers(config config.Config, logger logger.ILogger, settings models.S
 			params.PageSize = page_size
 		}
 
+		params.Search = r.URL.Query().Get("filter[search]")
+
 		customers_svc := services.CustomersService{
 			Logger:   logger,
 			Config:   config,

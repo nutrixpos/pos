@@ -1064,7 +1064,6 @@ const loadSettings = async () => {
             setLocaleMessage(response2.data.data.code, response2.data.data.pack);
             locale.value = response2.data.data.code
             store.setOrientation(response2.data.data.orientation)
-            loading.value = false
             order_details_steps.value = [
                 {"number": 1, "label": t('main_details')},
                 {"number": 3, "label": t('confirmation')},
@@ -1073,7 +1072,6 @@ const loadSettings = async () => {
         .catch((err) => {
             console.log(err)
         });
-        loading.value = false
     })
     .catch((err) => {
         console.log(err)
@@ -1089,7 +1087,17 @@ const init = async () => {
 
     app_version.value = import.meta.env.VITE_APP_APP_VERSION || ""
 
-    await loadSettings()
+    try {
+        // Keep the loading overlay visible until both the settings/language pack
+        // and the categories (with their products) have settled.
+        const [, categoriesResult] = await Promise.allSettled([loadSettings(), getCategories()])
+        if (categoriesResult.status === 'rejected') {
+            console.log(categoriesResult.reason)
+            toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to load categories', group: 'br' })
+        }
+    } finally {
+        loading.value = false
+    }
 
     startWebsocket()
     getStashedOrders()
@@ -1098,8 +1106,6 @@ const init = async () => {
     console.log("user:")
     console.log(user.value)
 }
-
-init()
 
 // const notifications_severity_counter = ref<number[]>([])
 
@@ -1196,7 +1202,7 @@ const getCategories = async () => {
     selectedCategory.value = categories.value[0]
 }
 
-getCategories();
+init();
 
 
 const submitOrder = () => {
@@ -1344,26 +1350,39 @@ const products = ref([
 
 
 
+let availabilityController: AbortController | null = null
+
 const refreshAvailabilities = () => {
-    var product_ids = ""
+    if (products.value == null || products.value.length == 0) {
+        return
+    }
 
-    if (products.value != null){
-        
+    const product_ids = products.value.map((product) => product.id).join(",")
+
+    if (availabilityController) {
+        availabilityController.abort()
+    }
+    availabilityController = new AbortController()
+
+    axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/products/availability?ids=`+product_ids,{
+        headers:{
+            Authorization: `Bearer ${auth.accessToken.value}`
+        },
+        signal: availabilityController.signal
+    })
+    .then((response) => {
         products.value.forEach((product,index) => {
-            product_ids += index > 0 ? "," +product.id : product.id
-        })
-
-        axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/products/availability?ids=`+product_ids,{
-            headers:{
-                Authorization: `Bearer ${auth.accessToken.value}`
+            const availability = response.data.data.find((x) => x.recipe_id == product.id)
+            if (availability) {
+                products.value[index].availability = Math.round(availability.available * 100) / 100
             }
         })
-        .then((response) => {
-            products.value.forEach((product,index) => {
-                products.value[index].availability = Math.round(response.data.data.filter((x) => x.recipe_id == product.id)[0].available * 100) / 100
-            })
-        })
-    }
+    })
+    .catch((err) => {
+        if (!axios.isCancel(err)) {
+            console.log(err)
+        }
+    })
 }
 
 

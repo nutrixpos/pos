@@ -42,6 +42,8 @@ func (sp *SeedProcess) GetCmd(prompter userio.Prompter) (*cobra.Command, error) 
 
 	cmd.PersistentFlags().BoolVar(&sp.IsNewOnly, "new-only", false, "seed only non existing data, and leave old data untouched")
 
+	cmd.AddCommand(sp.newDummyCmd())
+
 	return cmd, nil
 
 }

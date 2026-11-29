@@ -48,6 +48,22 @@ func TestCustomersService_CRUD(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestCustomersService_GetCustomers_Search(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := CustomersService{Logger: env.Logger, Config: env.Config}
+
+	_, err := svc.InsertNew(models.Customer{Name: "Alice", Phone: "1"})
+	require.NoError(t, err)
+	_, err = svc.InsertNew(models.Customer{Name: "Bob", Phone: "2"})
+	require.NoError(t, err)
+
+	list, count, err := svc.GetCustomers(GetCustomersParams{PageNumber: 1, PageSize: 10, Search: "li"})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "Alice", list[0].Name)
+	assert.Equal(t, 1, count)
+}
+
 func TestCategoryService_CRUD(t *testing.T) {
 	env := newServiceEnv(t)
 	svc := CategoryService{Logger: env.Logger, Config: env.Config}

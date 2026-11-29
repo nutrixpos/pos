@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"testing"
 
 	"github.com/nutrixpos/pos/modules/core/models"
@@ -71,7 +72,7 @@ func TestRecipeService_SubProducts(t *testing.T) {
 	require.Len(t, tree.SubProducts, 1)
 	assert.Equal(t, sub.Id, tree.SubProducts[0].Id)
 
-	availabilities, err := svc.CheckRecipesAvailability([]string{parent.Id})
+	availabilities, err := svc.CheckRecipesAvailability(context.Background(), []string{parent.Id})
 	require.NoError(t, err)
 	require.Len(t, availabilities, 1)
 }

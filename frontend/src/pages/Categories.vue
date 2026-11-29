@@ -89,11 +89,17 @@
                                 </ButtonGroup>
                             </template>
                         </Dialog>
-                        <Dialog v-model:visible="new_cateogry_product_dialog">
-                            <PickProduct @returnProduct="(product) => newCategoryAddProduct(product)" />
+                        <Dialog v-model:visible="new_cateogry_product_dialog" :header="$t('add_product')">
+                            <PickProduct :exclude-ids="newCategoryExcludeIds" @returnProduct="(product) => newCategoryAddProduct(product)" />
+                            <template #footer>
+                                <Button :label="$t('done')" severity="primary" @click="new_cateogry_product_dialog=false" />
+                            </template>
                         </Dialog>
-                        <Dialog v-model:visible="add_editted_product_dialog">
-                            <PickProduct @returnProduct="(product) => addEdittedProduct(product)" />
+                        <Dialog v-model:visible="add_editted_product_dialog" :header="$t('add_product')">
+                            <PickProduct :exclude-ids="editCategoryExcludeIds" @returnProduct="(product) => addEdittedProduct(product)" />
+                            <template #footer>
+                                <Button :label="$t('done')" severity="primary" @click="add_editted_product_dialog=false" />
+                            </template>
                         </Dialog>
                     </div>
                 </div>
@@ -112,7 +118,7 @@ import Button from 'primevue/button';
 import ButtonGroup from 'primevue/buttongroup';
 import PickProduct from '@/components/PickProduct.vue';
 import axios from 'axios'
-import { ref,getCurrentInstance } from "vue";
+import { ref, computed, getCurrentInstance } from "vue";
 import { useToast } from "primevue/usetoast";
 import { useConfirm } from "primevue/useconfirm";
 import { globalStore } from '@/stores';
@@ -129,12 +135,21 @@ const new_cateogry_product_dialog = ref(false)
 const categories = ref<any[]>([])
 const categoriesTableTotalRecords = ref(0)
 const isCategoriesTableLoading = ref(false)
+let pendingCategoryRequests = 0
 const categoriesTableRowsPerPage = ref(50)
 const categoryAddDialog = ref(false)
 
 const categoryToEdit = ref<any>({})
 const categoryEditDialog = ref(false)
 const add_editted_product_dialog = ref(false)
+
+const newCategoryExcludeIds = computed<string[]>(() =>
+    (new_category.value.products ?? []).map((product: any) => product.id)
+)
+
+const editCategoryExcludeIds = computed<string[]>(() =>
+    (categoryToEdit.value.products ?? []).map((product: any) => product.id)
+)
 
 const prepareCategoryToEdit = (product: any) => {
     categoryToEdit.value = JSON.parse(JSON.stringify(product))
@@ -231,15 +246,29 @@ const confirmDeleteCategory = (event,category_id) => {
 
 
 const newCategoryAddProduct = (product: any) => {
-    product.index = new_category.value.products ?  new_category.value.products.length : 0
-    new_category.value.products? new_category.value.products.push(product) : new_category.value.products = [product]
-    new_cateogry_product_dialog.value = false
+    const products: { id?: string }[] = new_category.value.products ?? []
+    if (products.some((p) => p.id === product.id)) {
+        return
+    }
+    product.index = products.length
+    if (new_category.value.products) {
+        new_category.value.products.push(product)
+    } else {
+        new_category.value.products = [product]
+    }
 }
 
 const addEdittedProduct = (product: any) => {
-    product.index = categoryToEdit.value.products ?  categoryToEdit.value.products.length : 0
-    categoryToEdit.value.products? categoryToEdit.value.products.push(product) : categoryToEdit.value.products = [product]
-    add_editted_product_dialog.value = false
+    const products: { id?: string }[] = categoryToEdit.value.products ?? []
+    if (products.some((p) => p.id === product.id)) {
+        return
+    }
+    product.index = products.length
+    if (categoryToEdit.value.products) {
+        categoryToEdit.value.products.push(product)
+    } else {
+        categoryToEdit.value.products = [product]
+    }
 }
 
 const getCategories = (first=0,rows=categoriesTableRowsPerPage.value) => {
@@ -250,7 +279,10 @@ const getCategories = (first=0,rows=categoriesTableRowsPerPage.value) => {
     }
 
     const page_number = Math.ceil((first/rows))
-    
+
+    pendingCategoryRequests++
+    isCategoriesTableLoading.value = true
+
     axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/categories?page[number]=${page_number}&page[size]=${rows}`, {
         headers: {
             'Authorization': `Bearer ${auth.accessToken.value}`
@@ -262,6 +294,10 @@ const getCategories = (first=0,rows=categoriesTableRowsPerPage.value) => {
     })
     .catch(() => {
         toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to fetch categories' });
+    })
+    .finally(() => {
+        pendingCategoryRequests--;
+        isCategoriesTableLoading.value = pendingCategoryRequests > 0;
     });
 
     }

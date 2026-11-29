@@ -7,6 +7,8 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/nutrixpos/pos/common"
@@ -15,8 +17,13 @@ import (
 	"github.com/nutrixpos/pos/modules/core/models"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
+
+// categoryProductsBatchSize limits the number of ids used in a single $in query
+// when loading the products referenced by a page of categories.
+const categoryProductsBatchSize = 500
 
 type CategoryService struct {
 	Logger logger.ILogger
@@ -78,7 +85,7 @@ func (cs *CategoryService) UpdateCategory(category models.Category) (updatedCate
 }
 
 func (cs *CategoryService) GetCategories(page_number int, page_size int) (categories []models.Category, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	client, err := common.GetDatabaseClient(cs.Logger, &cs.Config)
@@ -86,6 +93,7 @@ func (cs *CategoryService) GetCategories(page_number int, page_size int) (catego
 		return categories, err
 	}
 
+	db := client.Database(cs.Config.Databases[0].Database)
 	categories = make([]models.Category, 0)
 
 	findOptions := options.Find()
@@ -93,7 +101,7 @@ func (cs *CategoryService) GetCategories(page_number int, page_size int) (catego
 	skip := (page_number - 1) * page_size
 	findOptions.SetSkip(int64(skip))
 	findOptions.SetLimit(int64(page_size))
-	cur, err := client.Database(cs.Config.Databases[0].Database).Collection("categories").Find(ctx, bson.D{}, findOptions)
+	cur, err := db.Collection("categories").Find(ctx, bson.D{}, findOptions)
 	if err != nil {
 		return categories, err
 	}
@@ -106,30 +114,108 @@ func (cs *CategoryService) GetCategories(page_number int, page_size int) (catego
 			return categories, err
 		}
 
-		products := []models.Product{}
+		categories = append(categories, category)
+	}
+	if err := cur.Err(); err != nil {
+		return categories, err
+	}
 
-		for _, category_product := range category.Products {
-			var product models.Product
-			filter := bson.D{{Key: "id", Value: category_product.Id}}
-			err := client.Database(cs.Config.Databases[0].Database).Collection("recipes").FindOne(ctx, filter).Decode(&product)
-			if err != nil {
-				cs.Logger.Error(`\nERROR: Recipe doesn't exist id: ${%v}`, category_product)
+	// Load every referenced product in a handful of queries instead of doing a
+	// FindOne per product (which was O(categories*products) and timed out on
+	// larger catalogues).
+	productIDs := make([]string, 0)
+	seenIDs := make(map[string]struct{})
+	for _, category := range categories {
+		for _, product := range category.Products {
+			if product.Id == "" {
 				continue
 			}
-
-			products = append(products, models.Product{
-				Id: product.Id,
-			})
+			if _, ok := seenIDs[product.Id]; ok {
+				continue
+			}
+			seenIDs[product.Id] = struct{}{}
+			productIDs = append(productIDs, product.Id)
 		}
+	}
 
-		contentCategory := models.Category{
-			Name:     category.Name,
-			Id:       category.Id,
-			Products: products,
+	productsByID, err := cs.getProductsByIDs(ctx, db, productIDs)
+	if err != nil {
+		return categories, err
+	}
+
+	missing := make([]string, 0)
+	seenMissing := make(map[string]struct{})
+	for i := range categories {
+		products := make([]models.Product, 0, len(categories[i].Products))
+		for _, reference := range categories[i].Products {
+			product, ok := productsByID[reference.Id]
+			if !ok {
+				if _, seen := seenMissing[reference.Id]; !seen {
+					seenMissing[reference.Id] = struct{}{}
+					missing = append(missing, reference.Id)
+				}
+				continue
+			}
+			products = append(products, product)
 		}
+		categories[i].Products = products
+	}
 
-		categories = append(categories, contentCategory)
+	if len(missing) > 0 {
+		const maxListed = 10
+		listed := missing
+		suffix := ""
+		if len(listed) > maxListed {
+			listed = listed[:maxListed]
+			suffix = ", ..."
+		}
+		cs.Logger.Warning(fmt.Sprintf(
+			"category lookup skipped %d missing recipe(s): %s%s",
+			len(missing), strings.Join(listed, ", "), suffix,
+		))
 	}
 
 	return categories, nil
+}
+
+// getProductsByIDs returns the recipes with the given ids, fetching them in
+// batches to keep each query small.
+func (cs *CategoryService) getProductsByIDs(ctx context.Context, db *mongo.Database, ids []string) (map[string]models.Product, error) {
+	productsByID := make(map[string]models.Product, len(ids))
+
+	for start := 0; start < len(ids); start += categoryProductsBatchSize {
+		end := start + categoryProductsBatchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+
+		cursor, err := db.Collection("recipes").Find(ctx, bson.M{"id": bson.M{"$in": ids[start:end]}})
+		if err != nil {
+			return nil, err
+		}
+
+		for cursor.Next(ctx) {
+			var product models.Product
+			if err := cursor.Decode(&product); err != nil {
+				cs.Logger.Warning(fmt.Sprintf(
+					"skipping recipe in batch [%d:%d]: failed to decode: %v",
+					start, end, err,
+				))
+				continue
+			}
+
+			productsByID[product.Id] = product
+		}
+
+		iterErr := cursor.Err()
+		closeErr := cursor.Close(ctx)
+		if iterErr != nil {
+			return nil, iterErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+	}
+
+	return productsByID, nil
 }
