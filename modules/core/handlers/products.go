@@ -295,6 +295,13 @@ func GetProducts(config config.Config, logger logger.ILogger) http.HandlerFunc {
 
 		search := r.URL.Query().Get("filter[search]")
 
+		excludeIDs := make([]string, 0)
+		for _, excludeID := range strings.Split(r.URL.Query().Get("filter[exclude_ids]"), ",") {
+			if excludeID = strings.TrimSpace(excludeID); excludeID != "" {
+				excludeIDs = append(excludeIDs, excludeID)
+			}
+		}
+
 		recipeService := services.RecipeService{
 			Logger: logger,
 			Config: config,
@@ -304,6 +311,7 @@ func GetProducts(config config.Config, logger logger.ILogger) http.HandlerFunc {
 			PageNumber: page_number,
 			PageSize:   page_size,
 			Search:     search,
+			ExcludeIDs: excludeIDs,
 		}
 
 		products, totalRecords, err := recipeService.GetProducts(args)
@@ -379,7 +387,7 @@ func GetRecipeAvailability(config config.Config, logger logger.ILogger) http.Han
 			Config: config,
 		}
 
-		availabilities, err := recipeService.CheckRecipesAvailability(ids)
+		availabilities, err := recipeService.CheckRecipesAvailability(r.Context(), ids)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

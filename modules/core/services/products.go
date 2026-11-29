@@ -16,11 +16,13 @@ import (
 	"github.com/nutrixpos/pos/common"
 	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/common/customerrors"
+	"github.com/nutrixpos/pos/common/helpers"
 	"github.com/nutrixpos/pos/common/logger"
 	"github.com/nutrixpos/pos/modules/core/dto"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -232,6 +234,8 @@ type GetProductsParams struct {
 	PageSize int
 	// Search is a text that the function should use to search for products that has a title contains the contians string
 	Search string
+	// ExcludeIDs lists product ids that should be omitted from the result.
+	ExcludeIDs []string
 }
 
 // GetProducts retrieves a list of products from the database.
@@ -255,6 +259,9 @@ func (rs *RecipeService) GetProducts(params GetProductsParams) (products []model
 		filter["name"] = bson.M{
 			"$regex": fmt.Sprintf("(?i).*%s.*", params.Search),
 		}
+	}
+	if len(params.ExcludeIDs) > 0 {
+		filter["id"] = bson.M{"$nin": params.ExcludeIDs}
 	}
 
 	totalRecords, err = collection.CountDocuments(ctx, filter)
@@ -449,179 +456,212 @@ func (rs *RecipeService) GetReadyNumber(recipe_id string) (ready float64, err er
 	return ready, nil
 }
 
-// CheckRecipesAvailability checks the availability of a list of recipes.
-func (rs *RecipeService) CheckRecipesAvailability(recipe_ids []string) (availabilities []dto.RecipeAvailability, err error) {
-	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
+// availabilityDBConcurrency bounds how many availability queries run at once
+// so a large category cannot exhaust the shared database connection pool.
+const availabilityDBConcurrency = 8
+
+// materialAvailability returns the total quantity across a material's entries.
+func (rs *RecipeService) materialAvailability(ctx context.Context, materialID string, db *mongo.Database, throttle helpers.ThrottleFunc) (float64, error) {
+	var material models.Material
+	err := throttle(ctx, func() error {
+		return db.Collection("materials").FindOne(ctx, bson.M{"id": materialID}).Decode(&material)
+	})
 	if err != nil {
-		log.Fatal(err)
+		return 0, err
 	}
 
-	ctx := context.Background()
+	amount := 0.0
+	for _, entry := range material.Entries {
+		if entry.Quantity > 0 {
+			amount += entry.Quantity
+		}
+	}
 
-	coll := client.Database(rs.Config.Databases[0].Database).Collection("recipes")
+	return amount, nil
+}
 
-	availabilitiesChan := make(chan dto.RecipeAvailability)
-	errorChan := make(chan error)
+// CheckRecipesAvailability checks the availability of a list of recipes.
+func (rs *RecipeService) CheckRecipesAvailability(ctx context.Context, recipeIDs []string) ([]dto.RecipeAvailability, error) {
+	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
+	if err != nil {
+		return nil, err
+	}
 
-	var wg sync.WaitGroup
+	db := client.Database(rs.Config.Databases[0].Database)
+	throttle := helpers.Throttle(availabilityDBConcurrency)
 
-	for _, recipe_id := range recipe_ids {
+	return rs.checkRecipesAvailability(ctx, recipeIDs, db, throttle)
+}
 
+func (rs *RecipeService) checkRecipesAvailability(ctx context.Context, recipeIDs []string, db *mongo.Database, throttle helpers.ThrottleFunc) ([]dto.RecipeAvailability, error) {
+	if len(recipeIDs) == 0 {
+		return []dto.RecipeAvailability{}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	availabilities := make([]dto.RecipeAvailability, len(recipeIDs))
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+
+	for index, recipeID := range recipeIDs {
 		wg.Add(1)
-
-		go func(ch chan<- dto.RecipeAvailability, errorChan chan<- error, recipe_id string) {
-
+		go func(index int, recipeID string) {
 			defer wg.Done()
 
-			var recipe models.Product
-			err = coll.FindOne(ctx, bson.M{"id": recipe_id}).Decode(&recipe)
+			availability, err := rs.recipeAvailability(ctx, recipeID, db, throttle)
 			if err != nil {
-				errorChan <- err
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+					cancel()
+				}
+				mu.Unlock()
 				return
 			}
 
-			var recipeAvailability dto.RecipeAvailability
-			recipeAvailability.ComponentRequirements = make(map[string]float64)
-
-			self_component_requirements := make(map[string]float64)
-			materials_inventory := make(map[string]float64)
-
-			var lowest_available float64
-
-			// subrecipes_components_requirements := make(map[string]float64)
-			// subrecipes_components_consumption := make(map[string]float64)
-
-			subrecipe_availability := []dto.RecipeAvailability{}
-
-			for _, material := range recipe.Materials {
-
-				self_component_requirements[material.Id] = float64(material.Quantity)
-				recipeAvailability.ComponentRequirements[material.Id] += self_component_requirements[material.Id]
-
-				materialService := MaterialService{
-					Logger: rs.Logger,
-					Config: rs.Config,
-				}
-
-				component_amount, err := materialService.GetComponentAvailability(material.Id)
-				if err != nil {
-					errorChan <- err
-					return
-				}
-
-				materials_inventory[material.Id] = float64(component_amount)
-			}
-
-			for _, product := range recipe.SubProducts {
-
-				self_component_requirements[product.Id] = float64(product.Quantity)
-				subrecipe_available, err := rs.CheckRecipesAvailability([]string{product.Id})
-
-				if err != nil {
-					errorChan <- err
-					return
-				}
-
-				subrecipe_availability = append(subrecipe_availability, dto.RecipeAvailability{
-					RecipeId:              product.Id,
-					Ready:                 subrecipe_available[0].Ready,
-					ComponentRequirements: subrecipe_available[0].ComponentRequirements,
-				})
-			}
-
-			satisfied := false
-			for _, sra := range subrecipe_availability {
-				for k, v := range sra.ComponentRequirements {
-					recipeAvailability.ComponentRequirements[k] += v * self_component_requirements[sra.RecipeId]
-				}
-			}
-
-			for !satisfied {
-				satisfied = true
-				temp_component_requirements := make(map[string]float64)
-				temp_component_inventory := make(map[string]float64)
-
-				for k, v := range recipeAvailability.ComponentRequirements {
-					temp_component_requirements[k] = v
-				}
-
-				for k, v := range materials_inventory {
-					temp_component_inventory[k] = v
-				}
-
-				for index, subrecipe := range subrecipe_availability {
-					if subrecipe.Ready > 0 {
-						satisfied = false
-
-						subrecipe_reminder := 0.0
-
-						if self_component_requirements[subrecipe.RecipeId] > subrecipe.Ready {
-							subrecipe_reminder = self_component_requirements[subrecipe.RecipeId] - subrecipe.Ready
-						}
-
-						for component_id, value := range subrecipe.ComponentRequirements {
-							if _, ok := temp_component_requirements[component_id]; ok {
-								temp_component_requirements[component_id] -= value * (self_component_requirements[subrecipe.RecipeId] - subrecipe_reminder)
-							}
-						}
-
-						subrecipe_availability[index].Ready -= self_component_requirements[subrecipe.RecipeId] - subrecipe_reminder
-					}
-				}
-
-				increase_availability := false
-				for k, v := range temp_component_requirements {
-					if temp_component_inventory[k] >= v {
-						temp_component_inventory[k] -= v
-						increase_availability = true
-					}
-				}
-
-				if increase_availability && !satisfied {
-					recipeAvailability.Available += 1
-					for k, v := range temp_component_inventory {
-						materials_inventory[k] = v
-					}
-				}
-
-			}
-
-			for index, ingredient := range recipe.Materials {
-
-				if index == 0 {
-					lowest_available = materials_inventory[ingredient.Id] / recipeAvailability.ComponentRequirements[ingredient.Id]
-				}
-
-				if materials_inventory[ingredient.Id]/recipeAvailability.ComponentRequirements[ingredient.Id] < lowest_available {
-					lowest_available = materials_inventory[ingredient.Id] / recipeAvailability.ComponentRequirements[ingredient.Id]
-				}
-			}
-
-			recipeAvailability.RecipeId = recipe_id
-			recipeAvailability.Available += lowest_available + recipe.Ready
-			recipeAvailability.Ready = recipe.Ready
-
-			availabilitiesChan <- recipeAvailability
-
-		}(availabilitiesChan, errorChan, recipe_id)
-
+			availabilities[index] = availability
+		}(index, recipeID)
 	}
 
-	go func() {
-		wg.Wait()
-		close(availabilitiesChan)
-	}()
+	wg.Wait()
 
-	for {
-		select {
-		case availability, hasMore := <-availabilitiesChan:
-			if !hasMore {
-				return availabilities, err
-			}
+	if firstErr != nil {
+		return nil, firstErr
+	}
 
-			availabilities = append(availabilities, availability)
-		case err := <-errorChan:
-			return availabilities, err
+	return availabilities, nil
+}
+
+func (rs *RecipeService) recipeAvailability(ctx context.Context, recipeID string, db *mongo.Database, throttle helpers.ThrottleFunc) (dto.RecipeAvailability, error) {
+	var recipe models.Product
+	err := throttle(ctx, func() error {
+		return db.Collection("recipes").FindOne(ctx, bson.M{"id": recipeID}).Decode(&recipe)
+	})
+	if err != nil {
+		return dto.RecipeAvailability{}, err
+	}
+
+	var recipeAvailability dto.RecipeAvailability
+	recipeAvailability.ComponentRequirements = make(map[string]float64)
+
+	self_component_requirements := make(map[string]float64)
+	materials_inventory := make(map[string]float64)
+
+	var lowest_available float64
+
+	subrecipe_availability := []dto.RecipeAvailability{}
+
+	for _, material := range recipe.Materials {
+		if err := ctx.Err(); err != nil {
+			return dto.RecipeAvailability{}, err
+		}
+
+		self_component_requirements[material.Id] = float64(material.Quantity)
+		recipeAvailability.ComponentRequirements[material.Id] += self_component_requirements[material.Id]
+
+		component_amount, err := rs.materialAvailability(ctx, material.Id, db, throttle)
+		if err != nil {
+			return dto.RecipeAvailability{}, err
+		}
+
+		materials_inventory[material.Id] = component_amount
+	}
+
+	for _, product := range recipe.SubProducts {
+		self_component_requirements[product.Id] = float64(product.Quantity)
+		subrecipe_available, err := rs.checkRecipesAvailability(ctx, []string{product.Id}, db, throttle)
+		if err != nil {
+			return dto.RecipeAvailability{}, err
+		}
+		if len(subrecipe_available) == 0 {
+			continue
+		}
+
+		subrecipe_availability = append(subrecipe_availability, dto.RecipeAvailability{
+			RecipeId:              product.Id,
+			Ready:                 subrecipe_available[0].Ready,
+			ComponentRequirements: subrecipe_available[0].ComponentRequirements,
+		})
+	}
+
+	satisfied := false
+	for _, sra := range subrecipe_availability {
+		for k, v := range sra.ComponentRequirements {
+			recipeAvailability.ComponentRequirements[k] += v * self_component_requirements[sra.RecipeId]
 		}
 	}
+
+	for !satisfied {
+		satisfied = true
+		temp_component_requirements := make(map[string]float64)
+		temp_component_inventory := make(map[string]float64)
+
+		for k, v := range recipeAvailability.ComponentRequirements {
+			temp_component_requirements[k] = v
+		}
+
+		for k, v := range materials_inventory {
+			temp_component_inventory[k] = v
+		}
+
+		for index, subrecipe := range subrecipe_availability {
+			if subrecipe.Ready > 0 {
+				satisfied = false
+
+				subrecipe_reminder := 0.0
+
+				if self_component_requirements[subrecipe.RecipeId] > subrecipe.Ready {
+					subrecipe_reminder = self_component_requirements[subrecipe.RecipeId] - subrecipe.Ready
+				}
+
+				for component_id, value := range subrecipe.ComponentRequirements {
+					if _, ok := temp_component_requirements[component_id]; ok {
+						temp_component_requirements[component_id] -= value * (self_component_requirements[subrecipe.RecipeId] - subrecipe_reminder)
+					}
+				}
+
+				subrecipe_availability[index].Ready -= self_component_requirements[subrecipe.RecipeId] - subrecipe_reminder
+			}
+		}
+
+		increase_availability := false
+		for k, v := range temp_component_requirements {
+			if temp_component_inventory[k] >= v {
+				temp_component_inventory[k] -= v
+				increase_availability = true
+			}
+		}
+
+		if increase_availability && !satisfied {
+			recipeAvailability.Available += 1
+			for k, v := range temp_component_inventory {
+				materials_inventory[k] = v
+			}
+		}
+	}
+
+	for index, ingredient := range recipe.Materials {
+		if index == 0 {
+			lowest_available = materials_inventory[ingredient.Id] / recipeAvailability.ComponentRequirements[ingredient.Id]
+		}
+
+		if materials_inventory[ingredient.Id]/recipeAvailability.ComponentRequirements[ingredient.Id] < lowest_available {
+			lowest_available = materials_inventory[ingredient.Id] / recipeAvailability.ComponentRequirements[ingredient.Id]
+		}
+	}
+
+	recipeAvailability.RecipeId = recipeID
+	recipeAvailability.Available += lowest_available + recipe.Ready
+	recipeAvailability.Ready = recipe.Ready
+
+	return recipeAvailability, nil
 }

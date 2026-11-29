@@ -10,7 +10,3 @@
 
 
 Nutrix is a point of sale management system. It allows you to manage inventory, sales and products for your restaurant or shop.
-
-
-> :warning: Warning : 
-> NutrixPOS is currently in active development, and we are continuously making changes, updates, and working on new features and improvements. Please be aware that until a stable release is reached, backward compatibility is not guaranteed. We make every effort to maintain compatibility.

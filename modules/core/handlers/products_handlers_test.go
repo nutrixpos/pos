@@ -189,3 +189,25 @@ func TestUpdateProductImageHandler(t *testing.T) {
 		Collection("recipes").FindOne(t.Context(), map[string]any{"id": "p-1"}).Decode(&p))
 	assert.NotEmpty(t, p.ImageURL)
 }
+
+func TestGetProductsHandler_ExcludeIDs(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "p-a", Name: "Alpha"})
+	seed(t, env, "recipes", models.Product{Id: "p-b", Name: "Bravo"})
+	seed(t, env, "recipes", models.Product{Id: "p-c", Name: "Charlie"})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products", GetProducts(env.Config, env.Logger)).Methods(http.MethodGet)
+
+	rec := doRequest(t, router, http.MethodGet,
+		"/api/products?page[number]=1&page[size]=10&filter[exclude_ids]=p-b", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var products []models.Product
+	decodeData(t, rec, &products)
+	require.Len(t, products, 2)
+	assert.ElementsMatch(t, []string{"p-a", "p-c"}, []string{products[0].Id, products[1].Id})
+
+	meta := decodeMeta(t, rec)
+	assert.Equal(t, 2, meta.TotalRecords)
+}

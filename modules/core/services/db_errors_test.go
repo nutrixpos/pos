@@ -169,7 +169,7 @@ func TestProductsService_DatabaseErrors(t *testing.T) {
 	_, err = svc.GetReadyNumber("p")
 	assert.Error(t, err)
 
-	_, err = svc.CheckRecipesAvailability([]string{"p"})
+	_, err = svc.CheckRecipesAvailability(context.Background(), []string{"p"})
 	assert.Error(t, err)
 }
 
