@@ -144,6 +144,7 @@ func TestProductsService_DatabaseErrors(t *testing.T) {
 	svc := RecipeService{Logger: env.Logger, Config: env.Config}
 
 	assert.Error(t, svc.Waste("p", 1, "o", "r", false, models.OrderItem{}, "u"))
+	assert.Error(t, svc.Waste("p", 1, "o", "r", true, models.OrderItem{}, "u"))
 	assert.Error(t, svc.Increase("p", 1, "s", "o", "u"))
 
 	_, err := svc.GetProduct("p")
@@ -171,6 +172,9 @@ func TestProductsService_DatabaseErrors(t *testing.T) {
 
 	_, err = svc.CheckRecipesAvailability(context.Background(), []string{"p"})
 	assert.Error(t, err)
+
+	db := env.Client.Database(env.Config.Databases[0].Database)
+	assert.Error(t, svc.attachProductCategories(context.Background(), db, []models.Product{{Id: "p"}}))
 }
 
 func TestSalesService_DatabaseErrors(t *testing.T) {

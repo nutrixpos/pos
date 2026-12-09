@@ -255,7 +255,7 @@ func TestRecipeService_GetProducts_IncludesCategories(t *testing.T) {
 	seedServiceDoc(t, env, "categories", models.Category{
 		Id:       "c-1",
 		Name:     "Drinks",
-		Products: []models.Product{{Id: "p-a"}},
+		Products: []models.Product{{Id: "p-a"}, {Id: "p-missing"}},
 	})
 	seedServiceDoc(t, env, "categories", models.Category{
 		Id:       "c-3",
@@ -276,4 +276,161 @@ func TestRecipeService_GetProducts_IncludesCategories(t *testing.T) {
 
 	assert.Equal(t, []string{"Desserts", "Drinks"}, categoriesByProduct["p-a"])
 	assert.Equal(t, []string{"Desserts"}, categoriesByProduct["p-b"])
+}
+
+func TestRecipeService_GetProducts_MalformedCategory(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "recipes", models.Product{Id: "p-a", Name: "Alpha"})
+	seedServiceDoc(t, env, "categories", map[string]interface{}{
+		"id":       "c-bad",
+		"name":     map[string]interface{}{"bad": true},
+		"products": []interface{}{map[string]interface{}{"id": "p-a"}},
+	})
+
+	_, _, err := svc.GetProducts(GetProductsParams{PageNumber: 1, PageSize: 10})
+	assert.Error(t, err)
+}
+
+func TestRecipeService_GetRecipeTree_DanglingReferences(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	danglingMaterial, err := svc.InsertNew(models.Product{
+		Name:      "Dangling Material",
+		Materials: []models.Material{{Id: "missing-material", Quantity: 1}},
+	})
+	require.NoError(t, err)
+	_, err = svc.GetRecipeTree(danglingMaterial.Id)
+	assert.Error(t, err)
+
+	danglingSubProduct, err := svc.InsertNew(models.Product{
+		Name:        "Dangling SubProduct",
+		SubProducts: []models.Product{{Id: "missing-subproduct"}},
+	})
+	require.NoError(t, err)
+	_, err = svc.GetRecipeTree(danglingSubProduct.Id)
+	assert.Error(t, err)
+}
+
+func TestRecipeService_FillRecipeDesign_Errors(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	_, err := svc.FillRecipeDesign(models.OrderItem{Product: models.Product{Id: "missing"}})
+	assert.Error(t, err)
+
+	parent, err := svc.InsertNew(models.Product{Name: "Pizza", Price: 12})
+	require.NoError(t, err)
+	_, err = svc.FillRecipeDesign(models.OrderItem{
+		Product:  models.Product{Id: parent.Id},
+		SubItems: []models.OrderItem{{Product: models.Product{Id: "missing-subitem"}}},
+	})
+	assert.Error(t, err)
+}
+
+func TestRecipeService_GetRecipeMaterials(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	created, err := svc.InsertNew(models.Product{
+		Name:      "Pizza",
+		Materials: []models.Material{{Id: "mat-1", Quantity: 2}},
+	})
+	require.NoError(t, err)
+
+	materials, err := svc.GetRecipeMaterials(created.Id)
+	require.NoError(t, err)
+	require.Len(t, materials, 1)
+	assert.Equal(t, "mat-1", materials[0].Id)
+	assert.Equal(t, 2.0, materials[0].Quantity)
+}
+
+func TestRecipeService_CheckRecipesAvailability_EmptyList(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	availabilities, err := svc.CheckRecipesAvailability(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, availabilities)
+}
+
+func TestRecipeService_CheckRecipesAvailability_MissingReferences(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	missingMaterial, err := svc.InsertNew(models.Product{
+		Name:      "Missing Material",
+		Price:     1,
+		Materials: []models.Material{{Id: "missing-material", Quantity: 1}},
+	})
+	require.NoError(t, err)
+	_, err = svc.CheckRecipesAvailability(context.Background(), []string{missingMaterial.Id})
+	assert.Error(t, err)
+
+	missingSubProduct, err := svc.InsertNew(models.Product{
+		Name:        "Missing SubProduct",
+		Price:       1,
+		SubProducts: []models.Product{{Id: "missing-subproduct"}},
+	})
+	require.NoError(t, err)
+	_, err = svc.CheckRecipesAvailability(context.Background(), []string{missingSubProduct.Id})
+	assert.Error(t, err)
+}
+
+func TestRecipeService_CheckRecipesAvailability_SubRecipes(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	insertMaterial(t, env, models.Material{
+		Id:      "mat-sub",
+		Name:    "Sub Flour",
+		Entries: []models.MaterialEntry{{Id: "e-sub", Quantity: 4}},
+	})
+	insertMaterial(t, env, models.Material{
+		Id:      "mat-high",
+		Name:    "High Stock",
+		Entries: []models.MaterialEntry{{Id: "e-high", Quantity: 100}},
+	})
+	insertMaterial(t, env, models.Material{
+		Id:      "mat-low",
+		Name:    "Low Stock",
+		Entries: []models.MaterialEntry{{Id: "e-low", Quantity: 0.5}},
+	})
+
+	sub, err := svc.InsertNew(models.Product{
+		Name:      "Sauce",
+		Price:     2,
+		Ready:     3,
+		Materials: []models.Material{{Id: "mat-sub", Quantity: 2}},
+	})
+	require.NoError(t, err)
+
+	parent, err := svc.InsertNew(models.Product{
+		Name:  "Pizza",
+		Price: 12,
+		Materials: []models.Material{
+			{Id: "mat-high", Quantity: 1},
+			{Id: "mat-low", Quantity: 1},
+		},
+		SubProducts: []models.Product{{Id: sub.Id, Quantity: 5}},
+	})
+	require.NoError(t, err)
+
+	availabilities, err := svc.CheckRecipesAvailability(context.Background(), []string{parent.Id})
+	require.NoError(t, err)
+	require.Len(t, availabilities, 1)
+	assert.Equal(t, parent.Id, availabilities[0].RecipeId)
+}
+
+func TestRecipeService_MaterialAvailability_ThrottleError(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	db := env.Client.Database(env.Config.Databases[0].Database)
+	_, err := svc.materialAvailability(context.Background(), "mat", db, func(ctx context.Context, fn func() error) error {
+		return context.Canceled
+	})
+	assert.ErrorIs(t, err, context.Canceled)
 }
