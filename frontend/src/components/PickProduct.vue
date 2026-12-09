@@ -18,6 +18,13 @@
                 </div>
             </template>
             <Column field="name" :header="$t('name')"></Column>
+            <Column :header="$t('category',3)">
+                <template #body="slotProps">
+                    <div class="flex flex-wrap gap-1">
+                        <Tag v-for="category in slotProps.data.categories" :key="category.id" :value="category.name" severity="secondary" />
+                    </div>
+                </template>
+            </Column>
             <Column :header="$t('actions')">
                 <template #body="slotProps">
                     <ButtonGroup>
@@ -38,6 +45,7 @@ import InputIcon from 'primevue/inputicon'
 import IconField from 'primevue/iconfield'
 import DataTable, { type DataTablePageEvent } from 'primevue/datatable';
 import Column from 'primevue/column';
+import Tag from 'primevue/tag';
 import axios from 'axios'
 import auth from '../services/auth';
 

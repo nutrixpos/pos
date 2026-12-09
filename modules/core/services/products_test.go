@@ -240,3 +240,40 @@ func TestRecipeService_GetProducts_ExcludeIDs(t *testing.T) {
 	require.Len(t, products, 1)
 	assert.Equal(t, "p-c", products[0].Id)
 }
+
+func TestRecipeService_GetProducts_IncludesCategories(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "recipes", models.Product{Id: "p-a", Name: "Alpha"})
+	seedServiceDoc(t, env, "recipes", models.Product{Id: "p-b", Name: "Bravo"})
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-2",
+		Name:     "Desserts",
+		Products: []models.Product{{Id: "p-a"}, {Id: "p-b"}},
+	})
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Drinks",
+		Products: []models.Product{{Id: "p-a"}},
+	})
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-3",
+		Name:     "Unrelated",
+		Products: []models.Product{{Id: "p-c"}},
+	})
+
+	products, _, err := svc.GetProducts(GetProductsParams{PageNumber: 1, PageSize: 10})
+	require.NoError(t, err)
+	require.Len(t, products, 2)
+
+	categoriesByProduct := map[string][]string{}
+	for _, product := range products {
+		for _, category := range product.Categories {
+			categoriesByProduct[product.Id] = append(categoriesByProduct[product.Id], category.Name)
+		}
+	}
+
+	assert.Equal(t, []string{"Desserts", "Drinks"}, categoriesByProduct["p-a"])
+	assert.Equal(t, []string{"Desserts"}, categoriesByProduct["p-b"])
+}
