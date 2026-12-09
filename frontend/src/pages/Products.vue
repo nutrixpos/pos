@@ -21,6 +21,13 @@
                                     {{ slotProps.data.sub_products != null ? slotProps.data.sub_products.length : 0 }}
                                 </template>
                             </Column>
+                            <Column :header="$t('category',3)">
+                                <template #body="slotProps">
+                                    <div class="flex flex-wrap gap-1">
+                                        <Tag v-for="category in slotProps.data.categories" :key="category.id" :value="category.name" severity="secondary" />
+                                    </div>
+                                </template>
+                            </Column>
                             <Column :header="$t('actions')">
                                 <template #body="slotProps">
                                     <ConfirmPopup></ConfirmPopup>
@@ -258,7 +265,7 @@ import { useToast } from "primevue/usetoast";
 import PickMaterial from '@/components/PickMaterial.vue';
 import PickProduct from '@/components/PickProduct.vue';
 import { useConfirm } from "primevue/useconfirm";
-import { Image, Message, ToggleSwitch } from 'primevue';
+import { Image, Message, Tag, ToggleSwitch } from 'primevue';
 import { Form } from '@primevue/forms';
 // import { Material } from '@/classes/OrderItem';
 import { globalStore } from '@/stores';

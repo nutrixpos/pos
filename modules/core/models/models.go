@@ -65,6 +65,13 @@ type Category struct {
 	Products []Product `json:"products" mapstructure:"products"` // product ids
 }
 
+// ProductCategory is a lightweight reference to a category that a product
+// belongs to. It is attached to products when listing them.
+type ProductCategory struct {
+	Id   string `json:"id" bson:"id" mapstructure:"id"`
+	Name string `json:"name" bson:"name" mapstructure:"name"`
+}
+
 // ItemCost represents the cost of an item, including the recipe cost, sale price, quantity,
 // and the costs of the components.
 type ItemCost struct {
@@ -196,19 +203,20 @@ type ProductEntry struct {
 
 // Product represents a product with its details, including materials, entries, and pricing.
 type Product struct {
-	Id                         string         `bson:"id,omitempty" json:"id" mapstructure:"id,omitempty"`
-	Name                       string         `bson:"name" json:"name" mapstructure:"name"`
-	Materials                  []Material     `bson:"materials" json:"materials" mapstructure:"materials"`
-	SubProducts                []Product      `bson:"sub_products" json:"sub_products" mapstructure:"sub_products"`
-	Entries                    []ProductEntry `bson:"entries" json:"entries" mapstructure:"entries"`
-	Price                      float64        `bson:"price" json:"price" mapstructure:"price"`
-	ImageURL                   string         `bson:"image_url" json:"image_url" mapstructure:"image_url"`
-	Unit                       string         `bson:"unit" json:"unit" mapstructure:"unit"`
-	Quantity                   float64        `bson:"quantity" json:"quantity" mapstructure:"quantity"`
-	Ready                      float64        `bson:"ready" json:"ready" mapstructure:"ready"`
-	EnableInventoryConsumption bool           `bson:"enable_inventory_consumption" json:"enable_inventory_consumption" mapstructure:"enable_inventory_consumption"`
-	EnableFixedCost            bool           `bson:"enable_fixed_cost" json:"enable_fixed_cost" mapstructure:"enable_fixed_cost"`
-	FixedCost                  float64        `bson:"fixed_cost" json:"fixed_cost" mapstructure:"fixed_cost"`
+	Id                         string            `bson:"id,omitempty" json:"id" mapstructure:"id,omitempty"`
+	Name                       string            `bson:"name" json:"name" mapstructure:"name"`
+	Materials                  []Material        `bson:"materials" json:"materials" mapstructure:"materials"`
+	SubProducts                []Product         `bson:"sub_products" json:"sub_products" mapstructure:"sub_products"`
+	Entries                    []ProductEntry    `bson:"entries" json:"entries" mapstructure:"entries"`
+	Price                      float64           `bson:"price" json:"price" mapstructure:"price"`
+	ImageURL                   string            `bson:"image_url" json:"image_url" mapstructure:"image_url"`
+	Unit                       string            `bson:"unit" json:"unit" mapstructure:"unit"`
+	Quantity                   float64           `bson:"quantity" json:"quantity" mapstructure:"quantity"`
+	Ready                      float64           `bson:"ready" json:"ready" mapstructure:"ready"`
+	EnableInventoryConsumption bool              `bson:"enable_inventory_consumption" json:"enable_inventory_consumption" mapstructure:"enable_inventory_consumption"`
+	EnableFixedCost            bool              `bson:"enable_fixed_cost" json:"enable_fixed_cost" mapstructure:"enable_fixed_cost"`
+	FixedCost                  float64           `bson:"fixed_cost" json:"fixed_cost" mapstructure:"fixed_cost"`
+	Categories                 []ProductCategory `bson:"-" json:"categories,omitempty" mapstructure:"categories"`
 }
 
 // SalesLogs represents logs of sales, capturing sale price, items, and consumption details.

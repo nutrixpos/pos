@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"sort"
 	"sync"
 	"time"
 
@@ -249,7 +250,8 @@ func (rs *RecipeService) GetProducts(params GetProductsParams) (products []model
 
 	ctx := context.Background()
 
-	collection := client.Database(rs.Config.Databases[0].Database).Collection("recipes")
+	db := client.Database(rs.Config.Databases[0].Database)
+	collection := db.Collection("recipes")
 	findOptions := options.Find()
 	findOptions.SetSort(bson.D{{Key: "name", Value: 1}, {Key: "_id", Value: 1}})
 	findOptions.SetSkip(int64((params.PageNumber - 1) * params.PageSize))
@@ -295,7 +297,62 @@ func (rs *RecipeService) GetProducts(params GetProductsParams) (products []model
 		products = append(products, product)
 	}
 
+	if err := rs.attachProductCategories(ctx, db, products); err != nil {
+		rs.Logger.Error(err.Error())
+		return products, totalRecords, err
+	}
+
 	return products, totalRecords, err
+}
+
+// attachProductCategories fills Product.Categories for the given products by
+// looking up the categories that reference them.
+func (rs *RecipeService) attachProductCategories(ctx context.Context, db *mongo.Database, products []models.Product) error {
+	if len(products) == 0 {
+		return nil
+	}
+
+	ids := make([]string, 0, len(products))
+	productByID := make(map[string]*models.Product, len(products))
+	for i := range products {
+		ids = append(ids, products[i].Id)
+		productByID[products[i].Id] = &products[i]
+	}
+
+	cursor, err := db.Collection("categories").Find(ctx, bson.M{"products.id": bson.M{"$in": ids}})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+
+	for cursor.Next(ctx) {
+		var category models.Category
+		if err := cursor.Decode(&category); err != nil {
+			return err
+		}
+		for _, reference := range category.Products {
+			product, ok := productByID[reference.Id]
+			if !ok {
+				continue
+			}
+			product.Categories = append(product.Categories, models.ProductCategory{
+				Id:   category.Id,
+				Name: category.Name,
+			})
+		}
+	}
+
+	if err := cursor.Err(); err != nil {
+		return err
+	}
+
+	for i := range products {
+		sort.Slice(products[i].Categories, func(a, b int) bool {
+			return products[i].Categories[a].Name < products[i].Categories[b].Name
+		})
+	}
+
+	return nil
 }
 
 // ConsumeFromReady consumes a quantity from the ready stock of a product.
@@ -367,7 +424,7 @@ func (rs *RecipeService) GetRecipeMaterials(recipe_id string) (materials []model
 
 	var recipe models.Product
 
-	err = client.Database(rs.Config.Databases[0].Database).Collection("recipes").FindOne(ctx, bson.M{"id": recipe}).Decode(&recipe)
+	err = client.Database(rs.Config.Databases[0].Database).Collection("recipes").FindOne(ctx, bson.M{"id": recipe_id}).Decode(&recipe)
 	if err != nil {
 		return materials, err
 	}
