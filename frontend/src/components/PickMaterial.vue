@@ -1,6 +1,6 @@
 <template>
     <div>
-        <DataTable  filterDisplay="row" :loading="loading" v-model:filters="filters" :globalFilterFields="['name']" :value="materials" stripedRows tableStyle="min-width: 50rem" class="w-full pr-5">
+        <DataTable  filterDisplay="row" :loading="loading" v-model:filters="filters" :globalFilterFields="['name']" :value="visibleMaterials" stripedRows tableStyle="min-width: 50rem" class="w-full pr-5">
             <template #header>
                 <div class="flex justify-content-start">
                     <IconField iconPosition="left">
@@ -26,7 +26,7 @@
 </template>
 
 <script setup lang="ts">
-import {ref,defineEmits,getCurrentInstance} from 'vue'
+import {ref,computed,defineEmits,defineProps} from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext';
 import InputIcon from 'primevue/inputicon'
@@ -45,11 +45,20 @@ const loading = ref(false)
 const toast = useToast();
 
 const filters = ref({
-    name: { value: null},
+    name: { value: null, matchMode: 'contains' },
 });
 
 
+const props = defineProps<{
+    excludeIds?: string[]
+}>()
+
 const emit = defineEmits(['returnMaterial'])
+
+const visibleMaterials = computed(() => {
+    const excluded = new Set(props.excludeIds ?? [])
+    return materials.value.filter((material: Material) => !excluded.has(material.id))
+})
 
 
 const returnMaterial = async (material: Material) => {

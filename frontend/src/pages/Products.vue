@@ -216,15 +216,21 @@
                                 </ButtonGroup>
                             </template>
                         </Dialog>
-                        <Dialog v-model:visible="add_material_dialog">
-                            <PickMaterial @returnMaterial="(material) => addMaterial(material)" />
+                        <Dialog v-model:visible="add_material_dialog" :header="$t('add_inventory_item')">
+                            <PickMaterial :exclude-ids="newProductMaterialExcludeIds" @returnMaterial="(material) => addMaterial(material)" />
+                            <template #footer>
+                                <Button :label="$t('done')" severity="primary" @click="add_material_dialog=false" />
+                            </template>
                         </Dialog>
                         <Dialog v-model:visible="add_subproduct_dialog">
                             <PickProduct @returnProduct="(product) => addSubProduct(product)" />
                         </Dialog>
 
-                        <Dialog v-model:visible="edit_material_dialog">
-                            <PickMaterial @returnMaterial="(material) => addEdittedMaterial(material)" />
+                        <Dialog v-model:visible="edit_material_dialog" :header="$t('add_inventory_item')">
+                            <PickMaterial :exclude-ids="editProductMaterialExcludeIds" @returnMaterial="(material) => addEdittedMaterial(material)" />
+                            <template #footer>
+                                <Button :label="$t('done')" severity="primary" @click="edit_material_dialog=false" />
+                            </template>
                         </Dialog>
                         <Dialog v-model:visible="edit_subproduct_dialog">
                             <PickProduct @returnProduct="(product) => addEdittedSubProduct(product)" />
@@ -314,6 +320,14 @@ const materials = ref<any[]>([])
 const sub_products = ref<any[]>([])
 
 const add_material_dialog = ref(false)
+
+const newProductMaterialExcludeIds = computed<string[]>(() =>
+    materials.value.map((material: { id: string }) => material.id)
+)
+
+const editProductMaterialExcludeIds = computed<string[]>(() =>
+    (productToEdit.value.materials ?? []).map((material: { id: string }) => material.id)
+)
 
 
 const productsTableTotalRecords  = ref(0)
@@ -498,12 +512,10 @@ const removeEditMaterial = (index) => {
 
 
 const addMaterial = (material: any) => {
-    add_material_dialog.value = false
-    edit_material_dialog.value = false
     let exists = false
 
     materials.value.forEach((m) => {
-        if (m.name == material.name){
+        if (m.id == material.id || m.name == material.name){
             exists = true
         }
     })
@@ -523,11 +535,9 @@ const addSubProduct = (product: any) => {
 
 
 const addEdittedMaterial = (material: any) => {
-    add_material_dialog.value = false
-    edit_material_dialog.value = false
     let exists = false
     productToEdit.value.materials.forEach((m) => {
-        if (m.name == material.name){
+        if (m.id == material.id || m.name == material.name){
             exists = true
         }
     })
