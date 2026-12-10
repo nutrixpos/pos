@@ -386,7 +386,10 @@ const backendUrl = computed(() => {
     return `http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}`;
 });
 
+let categoriesLoadGeneration = 0
+
 const loadCategories = async () => {
+    const generation = ++categoriesLoadGeneration
     const pageSize = 200
     const loaded: { id: string; name: string }[] = []
 
@@ -403,6 +406,10 @@ const loadCategories = async () => {
                 }
             })
 
+            if (generation !== categoriesLoadGeneration) {
+                return
+            }
+
             const batch = response.data.data ?? []
             loaded.push(...batch)
             if (batch.length < pageSize) {
@@ -413,6 +420,9 @@ const loadCategories = async () => {
 
         categories.value = loaded
     } catch {
+        if (generation !== categoriesLoadGeneration) {
+            return
+        }
         toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to load categories' })
     }
 }

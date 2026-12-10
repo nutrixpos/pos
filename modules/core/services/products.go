@@ -191,13 +191,14 @@ func (rs *RecipeService) DeleteProduct(product_id string) (err error) {
 	ctx := context.Background()
 
 	collection := client.Database(rs.Config.Databases[0].Database).Collection("recipes")
-	_, err = collection.DeleteOne(ctx, bson.M{"id": product_id})
-	if err != nil {
-		return err
-	}
 
 	if err := rs.SetProductCategories(product_id, "", nil); err != nil {
 		rs.Logger.Error(err.Error())
+		return err
+	}
+
+	_, err = collection.DeleteOne(ctx, bson.M{"id": product_id})
+	if err != nil {
 		return err
 	}
 
@@ -360,11 +361,23 @@ func (rs *RecipeService) attachProductCategories(ctx context.Context, db *mongo.
 	return nil
 }
 
+// categoryMembershipUpdateAttempts bounds the optimistic conflict retries used
+// when updating a category's product memberships.
+const categoryMembershipUpdateAttempts = 5
+
+// categoryWriteMu serializes category membership read-modify-write cycles
+// within this process so concurrent saves cannot clobber each other.
+var categoryWriteMu sync.Mutex
+
 // SetProductCategories makes the given product a member of exactly the selected
 // categories. The categories collection stores product references, so this
 // rewrites each affected category's products array in Go (FerretDB does not
-// support $pull with a query predicate).
+// support $pull with a query predicate) using conditional writes so concurrent
+// saves cannot overwrite each other's membership changes.
 func (rs *RecipeService) SetProductCategories(product_id string, product_name string, category_ids []string) error {
+	categoryWriteMu.Lock()
+	defer categoryWriteMu.Unlock()
+
 	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
 	if err != nil {
 		return err
@@ -380,25 +393,6 @@ func (rs *RecipeService) SetProductCategories(product_id string, product_name st
 		}
 	}
 
-	categories := make(map[string]models.Category)
-	current_cursor, err := collection.Find(ctx, bson.M{"products.id": product_id})
-	if err != nil {
-		return err
-	}
-	for current_cursor.Next(ctx) {
-		var category models.Category
-		if err := current_cursor.Decode(&category); err != nil {
-			_ = current_cursor.Close(ctx)
-			return err
-		}
-		categories[category.Id] = category
-	}
-	if err := current_cursor.Err(); err != nil {
-		_ = current_cursor.Close(ctx)
-		return err
-	}
-	_ = current_cursor.Close(ctx)
-
 	if len(selected) > 0 {
 		ids := make([]string, 0, len(selected))
 		for category_id := range selected {
@@ -409,23 +403,74 @@ func (rs *RecipeService) SetProductCategories(product_id string, product_name st
 		if err != nil {
 			return err
 		}
+		found := make(map[string]struct{}, len(selected))
 		for selected_cursor.Next(ctx) {
 			var category models.Category
 			if err := selected_cursor.Decode(&category); err != nil {
 				_ = selected_cursor.Close(ctx)
 				return err
 			}
-			categories[category.Id] = category
+			found[category.Id] = struct{}{}
 		}
 		if err := selected_cursor.Err(); err != nil {
 			_ = selected_cursor.Close(ctx)
 			return err
 		}
 		_ = selected_cursor.Close(ctx)
+
+		for category_id := range selected {
+			if _, ok := found[category_id]; !ok {
+				return fmt.Errorf("category %s not found", category_id)
+			}
+		}
 	}
 
-	for _, category := range categories {
-		_, is_selected := selected[category.Id]
+	affected := make(map[string]struct{}, len(selected))
+	for category_id := range selected {
+		affected[category_id] = struct{}{}
+	}
+
+	current_cursor, err := collection.Find(ctx, bson.M{"products.id": product_id})
+	if err != nil {
+		return err
+	}
+	for current_cursor.Next(ctx) {
+		var category models.Category
+		if err := current_cursor.Decode(&category); err != nil {
+			_ = current_cursor.Close(ctx)
+			return err
+		}
+		affected[category.Id] = struct{}{}
+	}
+	if err := current_cursor.Err(); err != nil {
+		_ = current_cursor.Close(ctx)
+		return err
+	}
+	_ = current_cursor.Close(ctx)
+
+	for category_id := range affected {
+		_, is_selected := selected[category_id]
+		if err := rs.updateCategoryMembership(ctx, collection, category_id, product_id, product_name, is_selected); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// updateCategoryMembership applies one product's membership to a category using
+// a compare-and-set loop on the previous products array.
+func (rs *RecipeService) updateCategoryMembership(ctx context.Context, collection *mongo.Collection, category_id string, product_id string, product_name string, selected bool) error {
+	for attempt := 0; attempt < categoryMembershipUpdateAttempts; attempt++ {
+		var category models.Category
+		err := collection.FindOne(ctx, bson.M{"id": category_id}).Decode(&category)
+		if err == mongo.ErrNoDocuments {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
 		products := make([]models.Product, 0, len(category.Products)+1)
 		contains_product := false
 		changed := false
@@ -437,7 +482,7 @@ func (rs *RecipeService) SetProductCategories(product_id string, product_name st
 			}
 
 			contains_product = true
-			if is_selected {
+			if selected {
 				if reference.Name != product_name {
 					changed = true
 				}
@@ -448,24 +493,28 @@ func (rs *RecipeService) SetProductCategories(product_id string, product_name st
 			}
 		}
 
-		if is_selected && !contains_product {
+		if selected && !contains_product {
 			products = append(products, models.Product{Id: product_id, Name: product_name})
 			changed = true
 		}
 
 		if !changed {
-			continue
+			return nil
 		}
 
-		_, err := collection.UpdateOne(ctx, bson.M{"id": category.Id}, bson.M{"$set": bson.M{
-			"products": products,
-		}})
+		result, err := collection.UpdateOne(ctx,
+			bson.M{"id": category_id, "products": category.Products},
+			bson.M{"$set": bson.M{"products": products}},
+		)
 		if err != nil {
 			return err
 		}
+		if result.MatchedCount > 0 {
+			return nil
+		}
 	}
 
-	return nil
+	return fmt.Errorf("failed to update category %s after %d attempts", category_id, categoryMembershipUpdateAttempts)
 }
 
 // ConsumeFromReady consumes a quantity from the ready stock of a product.

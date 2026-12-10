@@ -74,11 +74,12 @@ func TestProductHandlerErrorPaths(t *testing.T) {
 	router.HandleFunc("/api/products/{id}", UpdateProduct(env.Config, env.Logger)).Methods(http.MethodPatch)
 	router.HandleFunc("/api/products/{id}/tree", GetRecipeTree(env.Config, env.Logger)).Methods(http.MethodGet)
 
-	// Product image is set but the file no longer exists: delete fails on cleanup.
+	// Product image is set but the file no longer exists: delete still succeeds
+	// so retries are idempotent.
 	seed(t, env, "recipes", models.Product{Id: "p-img", Name: "Pizza", ImageURL: "does-not-exist.png"})
 	env.Config.UploadsPath = t.TempDir()
 	rec := doRequest(t, router, http.MethodDelete, "/api/products/p-img", "")
-	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
 
 	// Update a missing product: update is a no-op, then get fails.
 	rec = doRequest(t, router, http.MethodPatch, "/api/products/missing",

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/nutrixpos/pos/common/customerrors"
@@ -515,4 +516,56 @@ func TestRecipeService_DeleteProduct_RemovesCategoryReferences(t *testing.T) {
 	mains := getCategory(t, env, "c-1")
 	require.Len(t, mains.Products, 1)
 	assert.Equal(t, "p-2", mains.Products[0].Id)
+}
+
+func TestRecipeService_SetProductCategories_RejectsMissingCategory(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-2", Name: "Pasta"}},
+	})
+
+	err := svc.SetProductCategories("p-1", "Pizza", []string{"c-1", "c-missing"})
+	assert.Error(t, err)
+
+	mains := getCategory(t, env, "c-1")
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, "p-2", mains.Products[0].Id)
+}
+
+func TestRecipeService_SetProductCategories_Concurrent(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:   "c-1",
+		Name: "Mains",
+	})
+
+	product_ids := []string{"p-1", "p-2", "p-3"}
+	errs := make([]error, len(product_ids))
+	var wg sync.WaitGroup
+	for index, product_id := range product_ids {
+		wg.Add(1)
+		go func(index int, product_id string) {
+			defer wg.Done()
+			errs[index] = svc.SetProductCategories(product_id, product_id, []string{"c-1"})
+		}(index, product_id)
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+
+	mains := getCategory(t, env, "c-1")
+	require.Len(t, mains.Products, len(product_ids))
+	ids := make([]string, 0, len(mains.Products))
+	for _, product := range mains.Products {
+		ids = append(ids, product.Id)
+	}
+	assert.ElementsMatch(t, product_ids, ids)
 }

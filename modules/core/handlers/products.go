@@ -194,7 +194,7 @@ func DeleteProduct(config config.Config, logger logger.ILogger) http.HandlerFunc
 
 		if product.ImageURL != "" {
 			err = os.Remove(filepath.Join(helpers.ResolveOsEnvPath(config.UploadsPath), product.ImageURL))
-			if err != nil {
+			if err != nil && !os.IsNotExist(err) {
 				logger.Error(err.Error())
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -238,6 +238,9 @@ func InesrtNewProduct(config config.Config, logger logger.ILogger) http.HandlerF
 
 		if err := recipeService.SetProductCategories(new_product.Id, new_product.Name, request.Data.CategoryIds); err != nil {
 			logger.Error(err.Error())
+			if cleanupErr := recipeService.DeleteProduct(new_product.Id); cleanupErr != nil {
+				logger.Error("failed to roll back product after category sync failure: " + cleanupErr.Error())
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

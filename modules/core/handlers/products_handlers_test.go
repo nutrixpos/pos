@@ -126,6 +126,20 @@ func TestDeleteProductHandler(t *testing.T) {
 	assert.Equal(t, int64(0), count)
 }
 
+func TestDeleteProductHandler_MissingImageFileIsNotFatal(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza", ImageURL: "already-removed.png"})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}", DeleteProduct(env.Config, env.Logger)).Methods(http.MethodDelete)
+
+	rec := doRequest(t, router, http.MethodDelete, "/api/products/p-1", "")
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+
+	count := countRecipes(t, env)
+	assert.Equal(t, int64(0), count)
+}
+
 func TestDeleteProductHandler_NotFound(t *testing.T) {
 	env := newHandlerEnv(t)
 	router := mux.NewRouter()
@@ -269,4 +283,24 @@ func TestProductHandlers_CategoryAttachment(t *testing.T) {
 	require.Len(t, drinks.Products, 1)
 	assert.Equal(t, created.Id, drinks.Products[0].Id)
 	assert.Equal(t, "Pizza XL", drinks.Products[0].Name)
+}
+
+func TestInsertNewProductHandler_CategorySyncFailureRollsBack(t *testing.T) {
+	env := newHandlerEnv(t)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products", InesrtNewProduct(env.Config, env.Logger)).Methods(http.MethodPost)
+
+	rec := doRequest(t, router, http.MethodPost, "/api/products",
+		jsonBody(t, map[string]interface{}{"data": models.Product{
+			Name:        "Pizza",
+			Price:       10,
+			CategoryIds: []string{"missing-category"},
+		}}))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
+
+	count, err := env.Client.Database(env.Config.Databases[0].Database).Collection("recipes").
+		CountDocuments(context.Background(), bson.M{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), count)
 }

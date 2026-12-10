@@ -66,6 +66,9 @@ func (cs *CategoryService) DeleteCategory(category_id string) (err error) {
 
 // UpdateCategory updates a category in the database.
 func (cs *CategoryService) UpdateCategory(category models.Category) (updatedCategory models.Category, err error) {
+	categoryWriteMu.Lock()
+	defer categoryWriteMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
