@@ -196,6 +196,11 @@ func (rs *RecipeService) DeleteProduct(product_id string) (err error) {
 		return err
 	}
 
+	if err := rs.SetProductCategories(product_id, "", nil); err != nil {
+		rs.Logger.Error(err.Error())
+		return err
+	}
+
 	return err
 
 }
@@ -350,6 +355,114 @@ func (rs *RecipeService) attachProductCategories(ctx context.Context, db *mongo.
 		sort.Slice(products[i].Categories, func(a, b int) bool {
 			return products[i].Categories[a].Name < products[i].Categories[b].Name
 		})
+	}
+
+	return nil
+}
+
+// SetProductCategories makes the given product a member of exactly the selected
+// categories. The categories collection stores product references, so this
+// rewrites each affected category's products array in Go (FerretDB does not
+// support $pull with a query predicate).
+func (rs *RecipeService) SetProductCategories(product_id string, product_name string, category_ids []string) error {
+	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	collection := client.Database(rs.Config.Databases[0].Database).Collection("categories")
+
+	selected := make(map[string]struct{}, len(category_ids))
+	for _, category_id := range category_ids {
+		if category_id != "" {
+			selected[category_id] = struct{}{}
+		}
+	}
+
+	categories := make(map[string]models.Category)
+	current_cursor, err := collection.Find(ctx, bson.M{"products.id": product_id})
+	if err != nil {
+		return err
+	}
+	for current_cursor.Next(ctx) {
+		var category models.Category
+		if err := current_cursor.Decode(&category); err != nil {
+			_ = current_cursor.Close(ctx)
+			return err
+		}
+		categories[category.Id] = category
+	}
+	if err := current_cursor.Err(); err != nil {
+		_ = current_cursor.Close(ctx)
+		return err
+	}
+	_ = current_cursor.Close(ctx)
+
+	if len(selected) > 0 {
+		ids := make([]string, 0, len(selected))
+		for category_id := range selected {
+			ids = append(ids, category_id)
+		}
+
+		selected_cursor, err := collection.Find(ctx, bson.M{"id": bson.M{"$in": ids}})
+		if err != nil {
+			return err
+		}
+		for selected_cursor.Next(ctx) {
+			var category models.Category
+			if err := selected_cursor.Decode(&category); err != nil {
+				_ = selected_cursor.Close(ctx)
+				return err
+			}
+			categories[category.Id] = category
+		}
+		if err := selected_cursor.Err(); err != nil {
+			_ = selected_cursor.Close(ctx)
+			return err
+		}
+		_ = selected_cursor.Close(ctx)
+	}
+
+	for _, category := range categories {
+		_, is_selected := selected[category.Id]
+		products := make([]models.Product, 0, len(category.Products)+1)
+		contains_product := false
+		changed := false
+
+		for _, reference := range category.Products {
+			if reference.Id != product_id {
+				products = append(products, reference)
+				continue
+			}
+
+			contains_product = true
+			if is_selected {
+				if reference.Name != product_name {
+					changed = true
+				}
+				reference.Name = product_name
+				products = append(products, reference)
+			} else {
+				changed = true
+			}
+		}
+
+		if is_selected && !contains_product {
+			products = append(products, models.Product{Id: product_id, Name: product_name})
+			changed = true
+		}
+
+		if !changed {
+			continue
+		}
+
+		_, err := collection.UpdateOne(ctx, bson.M{"id": category.Id}, bson.M{"$set": bson.M{
+			"products": products,
+		}})
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil

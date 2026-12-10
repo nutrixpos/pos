@@ -144,6 +144,12 @@ func UpdateProduct(config config.Config, logger logger.ILogger) http.HandlerFunc
 			return
 		}
 
+		if err := recipeService.SetProductCategories(id_param, request.Data.Name, request.Data.CategoryIds); err != nil {
+			logger.Error(err.Error())
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
 		updated_product, err := recipeService.GetProduct(id_param)
 		if err != nil {
 			logger.Error(err.Error())
@@ -226,6 +232,12 @@ func InesrtNewProduct(config config.Config, logger logger.ILogger) http.HandlerF
 
 		new_product, err := recipeService.InsertNew(request.Data)
 		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		if err := recipeService.SetProductCategories(new_product.Id, new_product.Name, request.Data.CategoryIds); err != nil {
+			logger.Error(err.Error())
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

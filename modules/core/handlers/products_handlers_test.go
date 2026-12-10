@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"mime/multipart"
 	"net/http"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 func TestInsertNewProductHandler(t *testing.T) {
@@ -210,4 +212,61 @@ func TestGetProductsHandler_ExcludeIDs(t *testing.T) {
 
 	meta := decodeMeta(t, rec)
 	assert.Equal(t, 2, meta.TotalRecords)
+}
+
+func TestProductHandlers_CategoryAttachment(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "categories",
+		models.Category{Id: "c-1", Name: "Mains"},
+		models.Category{Id: "c-2", Name: "Drinks"},
+	)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products", InesrtNewProduct(env.Config, env.Logger)).Methods(http.MethodPost)
+	router.HandleFunc("/api/products", GetProducts(env.Config, env.Logger)).Methods(http.MethodGet)
+	router.HandleFunc("/api/products/{id}", UpdateProduct(env.Config, env.Logger)).Methods(http.MethodPatch)
+
+	rec := doRequest(t, router, http.MethodPost, "/api/products",
+		jsonBody(t, map[string]interface{}{"data": models.Product{
+			Name:        "Pizza",
+			Price:       10,
+			CategoryIds: []string{"c-1"},
+		}}))
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var created models.Product
+	decodeData(t, rec, &created)
+	require.NotEmpty(t, created.Id)
+
+	categoriesCollection := env.Client.Database(env.Config.Databases[0].Database).Collection("categories")
+	var mains models.Category
+	require.NoError(t, categoriesCollection.FindOne(context.Background(), bson.M{"id": "c-1"}).Decode(&mains))
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, created.Id, mains.Products[0].Id)
+
+	rec = doRequest(t, router, http.MethodGet, "/api/products?page[number]=1&page[size]=10", "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var products []models.Product
+	decodeData(t, rec, &products)
+	require.Len(t, products, 1)
+	require.Len(t, products[0].Categories, 1)
+	assert.Equal(t, "Mains", products[0].Categories[0].Name)
+
+	rec = doRequest(t, router, http.MethodPatch, "/api/products/"+created.Id,
+		jsonBody(t, map[string]interface{}{"data": models.Product{
+			Name:        "Pizza XL",
+			Price:       11,
+			CategoryIds: []string{"c-2"},
+		}}))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	mains = models.Category{}
+	require.NoError(t, categoriesCollection.FindOne(context.Background(), bson.M{"id": "c-1"}).Decode(&mains))
+	assert.Empty(t, mains.Products)
+
+	var drinks models.Category
+	require.NoError(t, categoriesCollection.FindOne(context.Background(), bson.M{"id": "c-2"}).Decode(&drinks))
+	require.Len(t, drinks.Products, 1)
+	assert.Equal(t, created.Id, drinks.Products[0].Id)
+	assert.Equal(t, "Pizza XL", drinks.Products[0].Name)
 }

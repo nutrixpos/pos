@@ -10,6 +10,7 @@ import (
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 func newRecipeService(env *testutil.TestEnv) *RecipeService {
@@ -433,4 +434,85 @@ func TestRecipeService_MaterialAvailability_ThrottleError(t *testing.T) {
 		return context.Canceled
 	})
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func getCategory(t *testing.T, env *testutil.TestEnv, category_id string) models.Category {
+	t.Helper()
+	var category models.Category
+	err := env.Client.Database(env.Config.Databases[0].Database).Collection("categories").
+		FindOne(context.Background(), bson.M{"id": category_id}).Decode(&category)
+	require.NoError(t, err)
+	return category
+}
+
+func TestRecipeService_SetProductCategories(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-1", Name: "Pizza"}, {Id: "p-2", Name: "Pasta"}},
+	})
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-2",
+		Name:     "Drinks",
+		Products: []models.Product{{Id: "p-2", Name: "Pasta"}},
+	})
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:   "c-3",
+		Name: "Desserts",
+	})
+
+	require.NoError(t, svc.SetProductCategories("p-1", "Pizza", []string{"c-2", "c-3"}))
+
+	mains := getCategory(t, env, "c-1")
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, "p-2", mains.Products[0].Id)
+
+	drinks := getCategory(t, env, "c-2")
+	require.Len(t, drinks.Products, 2)
+	assert.ElementsMatch(t, []string{"p-1", "p-2"}, []string{drinks.Products[0].Id, drinks.Products[1].Id})
+
+	desserts := getCategory(t, env, "c-3")
+	require.Len(t, desserts.Products, 1)
+	assert.Equal(t, "p-1", desserts.Products[0].Id)
+
+	// Re-selecting updates the stored name without duplicating the reference.
+	require.NoError(t, svc.SetProductCategories("p-1", "Pizza Deluxe", []string{"c-2", "c-3"}))
+	drinks = getCategory(t, env, "c-2")
+	require.Len(t, drinks.Products, 2)
+	for _, product := range drinks.Products {
+		if product.Id == "p-1" {
+			assert.Equal(t, "Pizza Deluxe", product.Name)
+		}
+	}
+
+	// Empty selection removes the product from every category.
+	require.NoError(t, svc.SetProductCategories("p-1", "", nil))
+	for _, category_id := range []string{"c-1", "c-2", "c-3"} {
+		category := getCategory(t, env, category_id)
+		for _, product := range category.Products {
+			assert.NotEqual(t, "p-1", product.Id)
+		}
+	}
+}
+
+func TestRecipeService_DeleteProduct_RemovesCategoryReferences(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	created, err := svc.InsertNew(models.Product{Name: "Pizza", Price: 10})
+	require.NoError(t, err)
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: created.Id, Name: "Pizza"}, {Id: "p-2", Name: "Pasta"}},
+	})
+
+	require.NoError(t, svc.DeleteProduct(created.Id))
+
+	mains := getCategory(t, env, "c-1")
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, "p-2", mains.Products[0].Id)
 }
