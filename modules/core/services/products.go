@@ -190,20 +190,76 @@ func (rs *RecipeService) DeleteProduct(product_id string) (err error) {
 
 	ctx := context.Background()
 
-	collection := client.Database(rs.Config.Databases[0].Database).Collection("recipes")
+	recipes := client.Database(rs.Config.Databases[0].Database).Collection("recipes")
+	categories := client.Database(rs.Config.Databases[0].Database).Collection("categories")
+
+	var product models.Product
+	err = recipes.FindOne(ctx, bson.M{"id": product_id}).Decode(&product)
+	if err == mongo.ErrNoDocuments {
+		// The recipe is already gone; still clear any dangling category refs.
+		return rs.SetProductCategories(product_id, "", nil)
+	}
+	if err != nil {
+		return err
+	}
+
+	member_ids, err := rs.productCategoryIDs(ctx, categories, product_id)
+	if err != nil {
+		return err
+	}
 
 	if err := rs.SetProductCategories(product_id, "", nil); err != nil {
 		rs.Logger.Error(err.Error())
 		return err
 	}
 
-	_, err = collection.DeleteOne(ctx, bson.M{"id": product_id})
-	if err != nil {
+	if _, err := recipes.DeleteOne(ctx, bson.M{"id": product_id}); err != nil {
+		if restoreErr := rs.SetProductCategories(product_id, product.Name, member_ids); restoreErr != nil {
+			rs.Logger.Error("failed to restore category membership after delete failure: " + restoreErr.Error())
+		}
 		return err
 	}
 
-	return err
+	return nil
 
+}
+
+// productCategoryIDs returns the ids of the categories that reference the
+// given product.
+func (rs *RecipeService) productCategoryIDs(ctx context.Context, collection *mongo.Collection, product_id string) ([]string, error) {
+	cursor, err := collection.Find(ctx, bson.M{"products.id": product_id})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+
+	ids := make([]string, 0)
+	for cursor.Next(ctx) {
+		var category models.Category
+		if err := cursor.Decode(&category); err != nil {
+			return nil, err
+		}
+		ids = append(ids, category.Id)
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+
+	return ids, nil
+}
+
+// GetProductCategoryIDs returns the ids of the categories that reference the
+// given product.
+func (rs *RecipeService) GetProductCategoryIDs(product_id string) ([]string, error) {
+	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx := context.Background()
+	categories := client.Database(rs.Config.Databases[0].Database).Collection("categories")
+
+	return rs.productCategoryIDs(ctx, categories, product_id)
 }
 
 // InsertNew inserts a new product into the database.
@@ -369,18 +425,13 @@ const categoryMembershipUpdateAttempts = 5
 // within this process so concurrent saves cannot clobber each other.
 var categoryWriteMu sync.Mutex
 
-// SetProductCategories makes the given product a member of exactly the selected
-// categories. The categories collection stores product references, so this
-// rewrites each affected category's products array in Go (FerretDB does not
-// support $pull with a query predicate) using conditional writes so concurrent
-// saves cannot overwrite each other's membership changes.
-func (rs *RecipeService) SetProductCategories(product_id string, product_name string, category_ids []string) error {
-	categoryWriteMu.Lock()
-	defer categoryWriteMu.Unlock()
-
+// ValidateCategories normalizes the given category ids and verifies that every
+// non-empty id exists without changing any membership. An empty selection is
+// valid and returns an empty slice.
+func (rs *RecipeService) ValidateCategories(category_ids []string) ([]string, error) {
 	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	ctx := context.Background()
@@ -393,36 +444,69 @@ func (rs *RecipeService) SetProductCategories(product_id string, product_name st
 		}
 	}
 
-	if len(selected) > 0 {
-		ids := make([]string, 0, len(selected))
-		for category_id := range selected {
-			ids = append(ids, category_id)
-		}
+	if len(selected) == 0 {
+		return []string{}, nil
+	}
 
-		selected_cursor, err := collection.Find(ctx, bson.M{"id": bson.M{"$in": ids}})
-		if err != nil {
-			return err
-		}
-		found := make(map[string]struct{}, len(selected))
-		for selected_cursor.Next(ctx) {
-			var category models.Category
-			if err := selected_cursor.Decode(&category); err != nil {
-				_ = selected_cursor.Close(ctx)
-				return err
-			}
-			found[category.Id] = struct{}{}
-		}
-		if err := selected_cursor.Err(); err != nil {
+	ids := make([]string, 0, len(selected))
+	for category_id := range selected {
+		ids = append(ids, category_id)
+	}
+
+	selected_cursor, err := collection.Find(ctx, bson.M{"id": bson.M{"$in": ids}})
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]struct{}, len(selected))
+	for selected_cursor.Next(ctx) {
+		var category models.Category
+		if err := selected_cursor.Decode(&category); err != nil {
 			_ = selected_cursor.Close(ctx)
-			return err
+			return nil, err
 		}
+		found[category.Id] = struct{}{}
+	}
+	if err := selected_cursor.Err(); err != nil {
 		_ = selected_cursor.Close(ctx)
+		return nil, err
+	}
+	_ = selected_cursor.Close(ctx)
 
-		for category_id := range selected {
-			if _, ok := found[category_id]; !ok {
-				return fmt.Errorf("category %s not found", category_id)
-			}
+	for category_id := range selected {
+		if _, ok := found[category_id]; !ok {
+			return nil, fmt.Errorf("category %s not found", category_id)
 		}
+	}
+
+	sort.Strings(ids)
+	return ids, nil
+}
+
+// SetProductCategories makes the given product a member of exactly the selected
+// categories. The categories collection stores product references, so this
+// rewrites each affected category's products array in Go (FerretDB does not
+// support $pull with a query predicate) using conditional writes so concurrent
+// saves cannot overwrite each other's membership changes.
+func (rs *RecipeService) SetProductCategories(product_id string, product_name string, category_ids []string) error {
+	categoryWriteMu.Lock()
+	defer categoryWriteMu.Unlock()
+
+	selected_ids, err := rs.ValidateCategories(category_ids)
+	if err != nil {
+		return err
+	}
+
+	client, err := common.GetDatabaseClient(rs.Logger, &rs.Config)
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	collection := client.Database(rs.Config.Databases[0].Database).Collection("categories")
+
+	selected := make(map[string]struct{}, len(selected_ids))
+	for _, category_id := range selected_ids {
+		selected[category_id] = struct{}{}
 	}
 
 	affected := make(map[string]struct{}, len(selected))

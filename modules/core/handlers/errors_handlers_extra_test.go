@@ -51,6 +51,92 @@ func TestUpdateProductImageHandler_CreateFileError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
+func TestUpdateProductImageHandler_MissingProduct(t *testing.T) {
+	env := newHandlerEnv(t)
+	env.Config.UploadsPath = t.TempDir()
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}/image", UpdateProductImage(env.Config, env.Logger)).Methods(http.MethodPost)
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("image", "pic.png")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("bytes"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	req := newRequestWithBody(http.MethodPost, "/api/products/missing/image", buf.Bytes())
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := serve(t, router, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestUpdateProductImageHandler_MissingFileField(t *testing.T) {
+	env := newHandlerEnv(t)
+	env.Config.UploadsPath = t.TempDir()
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza"})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}/image", UpdateProductImage(env.Config, env.Logger)).Methods(http.MethodPost)
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	require.NoError(t, writer.WriteField("unrelated", "value"))
+	require.NoError(t, writer.Close())
+
+	req := newRequestWithBody(http.MethodPost, "/api/products/p-1/image", buf.Bytes())
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := serve(t, router, req)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestUpdateProductImageHandler_OldImageRemovalError(t *testing.T) {
+	env := newHandlerEnv(t)
+	uploads := t.TempDir()
+	env.Config.UploadsPath = uploads
+
+	// The old image path is a non-empty directory, so os.Remove fails but the
+	// upload continues.
+	oldImage := filepath.Join(uploads, "old.png")
+	require.NoError(t, os.Mkdir(oldImage, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(oldImage, "keep"), []byte("x"), 0o644))
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza", ImageURL: "old.png"})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}/image", UpdateProductImage(env.Config, env.Logger)).Methods(http.MethodPost)
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("image", "pic.png")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("bytes"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	req := newRequestWithBody(http.MethodPost, "/api/products/p-1/image", buf.Bytes())
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := serve(t, router, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestDeleteProductHandler_ImageRemovalError(t *testing.T) {
+	env := newHandlerEnv(t)
+	uploads := t.TempDir()
+	env.Config.UploadsPath = uploads
+
+	imageDir := filepath.Join(uploads, "img")
+	require.NoError(t, os.Mkdir(imageDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(imageDir, "keep"), []byte("x"), 0o644))
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza", ImageURL: "img"})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}", DeleteProduct(env.Config, env.Logger)).Methods(http.MethodDelete)
+
+	rec := doRequest(t, router, http.MethodDelete, "/api/products/p-1", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
 func TestGetAvailableLanguagesHandler_MalformedJSON(t *testing.T) {
 	dir := t.TempDir()
 	langDir := filepath.Join(dir, "assets", "core", "languages")

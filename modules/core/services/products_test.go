@@ -569,3 +569,102 @@ func TestRecipeService_SetProductCategories_Concurrent(t *testing.T) {
 	}
 	assert.ElementsMatch(t, product_ids, ids)
 }
+
+func TestRecipeService_SetProductCategories_NoChange(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-1", Name: "Pizza"}},
+	})
+
+	require.NoError(t, svc.SetProductCategories("p-1", "Pizza", []string{"c-1"}))
+
+	mains := getCategory(t, env, "c-1")
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, "Pizza", mains.Products[0].Name)
+}
+
+func TestRecipeService_UpdateCategoryMembership_MissingCategory(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	collection := env.Client.Database(env.Config.Databases[0].Database).Collection("categories")
+	err := svc.updateCategoryMembership(context.Background(), collection, "missing", "p-1", "Pizza", true)
+	assert.NoError(t, err)
+}
+
+func TestRecipeService_DeleteProduct_CategoryCleanupFailure(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", map[string]interface{}{
+		"id":       "c-bad",
+		"name":     map[string]interface{}{"bad": true},
+		"products": []interface{}{map[string]interface{}{"id": "p-1"}},
+	})
+
+	assert.Error(t, svc.DeleteProduct("p-1"))
+}
+
+func TestRecipeService_DeleteProduct_MissingRecipeCleansCategories(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-1", Name: "Pizza"}, {Id: "p-2", Name: "Pasta"}},
+	})
+
+	require.NoError(t, svc.DeleteProduct("p-1"))
+
+	mains := getCategory(t, env, "c-1")
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, "p-2", mains.Products[0].Id)
+}
+
+func TestRecipeService_ValidateCategories(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{Id: "c-1", Name: "Mains"})
+
+	ids, err := svc.ValidateCategories([]string{"c-1"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c-1"}, ids)
+
+	ids, err = svc.ValidateCategories([]string{"c-1", "c-1", ""})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"c-1"}, ids)
+
+	ids, err = svc.ValidateCategories(nil)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+
+	ids, err = svc.ValidateCategories([]string{"c-missing"})
+	assert.Error(t, err)
+	assert.Nil(t, ids)
+}
+
+func TestRecipeService_GetProductCategoryIDs(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := newRecipeService(env)
+
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-1"}, {Id: "p-2"}},
+	})
+	seedServiceDoc(t, env, "categories", models.Category{
+		Id:       "c-2",
+		Name:     "Drinks",
+		Products: []models.Product{{Id: "p-1"}},
+	})
+
+	ids, err := svc.GetProductCategoryIDs("p-1")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"c-1", "c-2"}, ids)
+}

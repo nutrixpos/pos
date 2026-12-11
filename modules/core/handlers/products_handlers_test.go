@@ -103,6 +103,76 @@ func TestUpdateProductHandler(t *testing.T) {
 	assert.Equal(t, 15.0, p.Price)
 }
 
+func TestUpdateProductHandler_CategorySyncFailure(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza", Price: 12.5})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}", UpdateProduct(env.Config, env.Logger)).Methods(http.MethodPatch)
+
+	rec := doRequest(t, router, http.MethodPatch, "/api/products/p-1",
+		jsonBody(t, map[string]interface{}{"data": models.Product{
+			Name:        "Pizza XL",
+			Price:       15,
+			CategoryIds: []string{"missing-category"},
+		}}))
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+
+	var p models.Product
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("recipes").
+		FindOne(context.Background(), bson.M{"id": "p-1"}).Decode(&p))
+	assert.Equal(t, "Pizza", p.Name)
+}
+
+func TestUpdateProductHandler_PreservesCategoriesWhenOmitted(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza", Price: 12.5})
+	seed(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-1", Name: "Pizza"}},
+	})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}", UpdateProduct(env.Config, env.Logger)).Methods(http.MethodPatch)
+
+	rec := doRequest(t, router, http.MethodPatch, "/api/products/p-1",
+		jsonBody(t, map[string]interface{}{"data": models.Product{Name: "Pizza XL", Price: 15}}))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var mains models.Category
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("categories").
+		FindOne(context.Background(), bson.M{"id": "c-1"}).Decode(&mains))
+	require.Len(t, mains.Products, 1)
+	assert.Equal(t, "p-1", mains.Products[0].Id)
+}
+
+func TestUpdateProductHandler_ClearsCategoriesWhenEmpty(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "p-1", Name: "Pizza", Price: 12.5})
+	seed(t, env, "categories", models.Category{
+		Id:       "c-1",
+		Name:     "Mains",
+		Products: []models.Product{{Id: "p-1", Name: "Pizza"}},
+	})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/products/{id}", UpdateProduct(env.Config, env.Logger)).Methods(http.MethodPatch)
+
+	rec := doRequest(t, router, http.MethodPatch, "/api/products/p-1",
+		jsonBody(t, map[string]interface{}{"data": map[string]interface{}{
+			"name":         "Pizza XL",
+			"price":        15,
+			"category_ids": []string{},
+		}}))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var mains models.Category
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("categories").
+		FindOne(context.Background(), bson.M{"id": "c-1"}).Decode(&mains))
+	assert.Empty(t, mains.Products)
+}
+
 func TestUpdateProductHandler_BadJSON(t *testing.T) {
 	env := newHandlerEnv(t)
 	router := mux.NewRouter()
@@ -177,6 +247,9 @@ func TestGetRecipeAvailabilityHandler(t *testing.T) {
 
 	rec = doRequest(t, router, http.MethodGet, "/api/products/availability", "")
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	rec = doRequest(t, router, http.MethodGet, "/api/products/availability?ids=missing", "")
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 func TestUpdateProductImageHandler(t *testing.T) {
