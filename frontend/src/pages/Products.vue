@@ -641,23 +641,18 @@ const addEdittedSubProduct = (product: any) => {
 
 
 const updatProductsTableRowsPerPage = (event: any) => {
-    loadProducts(event.first,event.rows)
+    productsTableRowsPerPage.value = event.rows
+    loadProducts(event.page + 1)
 }
 
 
-const loadProducts = (first=0,rows=productsTableRowsPerPage.value) => {
+const loadProducts = (page_number=1) => {
     isProductsTableLoading.value = true;
 
-    if (first == 0){
-        first = 1
-    }
-
-    const page_number = Math.ceil((first/rows))
-    
     axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/products`, {
         params: {
             "page[number]": page_number,
-            "page[size]": rows
+            "page[size]": productsTableRowsPerPage.value
         },
         headers: {
             Authorization: `Bearer ${auth.accessToken.value}`
