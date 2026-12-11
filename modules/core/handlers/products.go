@@ -151,32 +151,34 @@ func UpdateProduct(config config.Config, logger logger.ILogger) http.HandlerFunc
 			return
 		}
 
+		restore_categories := func() {
+			if restoreErr := recipeService.SetProductCategories(id_param, original.Name, original_category_ids); restoreErr != nil {
+				logger.Error("failed to restore category membership: " + restoreErr.Error())
+			}
+		}
+
 		if request.Data.CategoryIds != nil {
 			if _, err := recipeService.ValidateCategories(*request.Data.CategoryIds); err != nil {
 				logger.Error(err.Error())
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-		}
 
-		err = recipeService.UpdateProduct(id_param, request.Data.Product)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		if request.Data.CategoryIds != nil {
 			if err := recipeService.SetProductCategories(id_param, request.Data.Name, *request.Data.CategoryIds); err != nil {
 				logger.Error(err.Error())
-				if restoreErr := recipeService.SetProductCategories(id_param, original.Name, original_category_ids); restoreErr != nil {
-					logger.Error("failed to restore category membership after category sync failure: " + restoreErr.Error())
-				}
-				if restoreErr := recipeService.UpdateProduct(id_param, original); restoreErr != nil {
-					logger.Error("failed to restore product after category sync failure: " + restoreErr.Error())
-				}
+				restore_categories()
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+		}
+
+		if err := recipeService.UpdateProduct(id_param, request.Data.Product); err != nil {
+			logger.Error(err.Error())
+			if request.Data.CategoryIds != nil {
+				restore_categories()
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
 
 		updated_product, err := recipeService.GetProduct(id_param)
