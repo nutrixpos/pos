@@ -217,6 +217,7 @@ type Product struct {
 	EnableFixedCost            bool              `bson:"enable_fixed_cost" json:"enable_fixed_cost" mapstructure:"enable_fixed_cost"`
 	FixedCost                  float64           `bson:"fixed_cost" json:"fixed_cost" mapstructure:"fixed_cost"`
 	Categories                 []ProductCategory `bson:"-" json:"categories,omitempty" mapstructure:"categories"`
+	CategoryIds                []string          `bson:"-" json:"category_ids,omitempty" mapstructure:"category_ids"`
 }
 
 // SalesLogs represents logs of sales, capturing sale price, items, and consumption details.

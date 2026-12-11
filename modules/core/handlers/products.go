@@ -57,6 +57,7 @@ func UpdateProductImage(config config.Config, logger logger.ILogger) http.Handle
 		if err != nil {
 			logger.Error(fmt.Sprintf("Error uploading file: %s", err.Error()))
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
 
 		names := strings.Split(fileHeader.Filename, ".")
@@ -66,11 +67,6 @@ func UpdateProductImage(config config.Config, logger logger.ILogger) http.Handle
 			file_extension = "." + names[len(names)-1]
 		}
 
-		if err != nil {
-			logger.Error(fmt.Sprintf("Error processing file extension: %s", err.Error()))
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 		defer func() { _ = file.Close() }()
 
 		random_string := helpers.RandStringBytesMaskImprSrc(20)
@@ -124,7 +120,10 @@ func UpdateProduct(config config.Config, logger logger.ILogger) http.HandlerFunc
 		id_param := params["id"]
 
 		request := struct {
-			Data models.Product `json:"data"`
+			Data struct {
+				models.Product
+				CategoryIds *[]string `json:"category_ids"`
+			} `json:"data"`
 		}{}
 
 		err := json.NewDecoder(r.Body).Decode(&request)
@@ -138,8 +137,46 @@ func UpdateProduct(config config.Config, logger logger.ILogger) http.HandlerFunc
 			Config: config,
 		}
 
-		err = recipeService.UpdateProduct(id_param, request.Data)
+		original, err := recipeService.GetProduct(id_param)
 		if err != nil {
+			logger.Error(err.Error())
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		original_category_ids, err := recipeService.GetProductCategoryIDs(id_param)
+		if err != nil {
+			logger.Error(err.Error())
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		restore_categories := func() {
+			if restoreErr := recipeService.SetProductCategories(id_param, original.Name, original_category_ids); restoreErr != nil {
+				logger.Error("failed to restore category membership: " + restoreErr.Error())
+			}
+		}
+
+		if request.Data.CategoryIds != nil {
+			if _, err := recipeService.ValidateCategories(*request.Data.CategoryIds); err != nil {
+				logger.Error(err.Error())
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+
+			if err := recipeService.SetProductCategories(id_param, request.Data.Name, *request.Data.CategoryIds); err != nil {
+				logger.Error(err.Error())
+				restore_categories()
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+
+		if err := recipeService.UpdateProduct(id_param, request.Data.Product); err != nil {
+			logger.Error(err.Error())
+			if request.Data.CategoryIds != nil {
+				restore_categories()
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -188,7 +225,7 @@ func DeleteProduct(config config.Config, logger logger.ILogger) http.HandlerFunc
 
 		if product.ImageURL != "" {
 			err = os.Remove(filepath.Join(helpers.ResolveOsEnvPath(config.UploadsPath), product.ImageURL))
-			if err != nil {
+			if err != nil && !os.IsNotExist(err) {
 				logger.Error(err.Error())
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -226,6 +263,15 @@ func InesrtNewProduct(config config.Config, logger logger.ILogger) http.HandlerF
 
 		new_product, err := recipeService.InsertNew(request.Data)
 		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		if err := recipeService.SetProductCategories(new_product.Id, new_product.Name, request.Data.CategoryIds); err != nil {
+			logger.Error(err.Error())
+			if cleanupErr := recipeService.DeleteProduct(new_product.Id); cleanupErr != nil {
+				logger.Error("failed to roll back product after category sync failure: " + cleanupErr.Error())
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

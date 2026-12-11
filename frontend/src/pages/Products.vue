@@ -10,7 +10,7 @@
                         <DataTable @page="updatProductsTableRowsPerPage" :lazy="true" :totalRecords="productsTableTotalRecords" :loading="isProductsTableLoading"  paginatorPosition="both"  paginator :rows="productsTableRowsPerPage" :rowsPerPageOptions="[50, 100, 500]" :value="products" stripedRows tableStyle="min-width: 50rem;max-height:50vh;" class="w-full pr-2">
                             <template #header>
                                 <div class="flex justify-start">
-                                    <Button icon="pi pi-plus" :label="$t('add_product')"  rounded raised @click="productAddDialog=true" />
+                                    <Button icon="pi pi-plus" :label="$t('add_product')"  rounded raised @click="openProductAddDialog" />
                                 </div>
                             </template>
                             <Column sortable field="name" :header="$t('name')"></Column>
@@ -61,6 +61,13 @@
                                     <label for="name">{{$t('ready_to_serve')}}</label>
                                     <InputText name="ready" type="number" aria-describedby="ready" />
                                     <Message v-if="$form.ready?.invalid" severity="error" size="small" variant="simple">{{ $form.ready.error?.message }}</Message>
+                                </div>
+                                <div class="flex flex-column gap-2 w-10 mt-3">
+                                    <label>{{$t('category',3)}}</label>
+                                    <MultiSelect v-model="newProductCategoryIds" :options="categories" optionLabel="name" optionValue="id" :filter="true" display="chip" :placeholder="$t('category',3)" class="w-full" />
+                                    <a :href="categoriesPageUrl" target="_blank" rel="noopener" class="text-sm">
+                                        <i class="pi pi-external-link mr-1"></i>{{$t('add_category')}}
+                                    </a>
                                 </div>
                                 <div class="flex flex-column gap-2 w-10 mt-3">
                                     <label for="name">{{$t('inventory_item',3)}}</label>
@@ -146,6 +153,13 @@
                             <div class="flex flex-column gap-2 w-5 mt-2">
                                 <label for="name">{{$t('ready_to_serve')}}</label>
                                 <InputText v-model.number="productToEdit.ready" type="number" aria-describedby="ready" />
+                            </div>
+                            <div class="flex flex-column gap-2 w-10 mt-3">
+                                <label>{{$t('category',3)}}</label>
+                                <MultiSelect v-model="productToEdit.category_ids" :options="categories" optionLabel="name" optionValue="id" :filter="true" display="chip" :placeholder="$t('category',3)" class="w-full" />
+                                <a :href="categoriesPageUrl" target="_blank" rel="noopener" class="text-sm">
+                                    <i class="pi pi-external-link mr-1"></i>{{$t('add_category')}}
+                                </a>
                             </div>
                             <div class="flex flex-column gap-2 w-10 mt-3">
                                 <Image :src="backend_host+'/public/'+productToEdit.image_url" alt="Image" width="250" />
@@ -260,12 +274,13 @@ import Column from 'primevue/column';
 import Button from 'primevue/button';
 import ButtonGroup from 'primevue/buttongroup';
 import axios from 'axios'
-import { ref,getCurrentInstance,computed, nextTick,reactive } from "vue";
+import { ref,getCurrentInstance,computed, nextTick,reactive, onMounted, onUnmounted } from "vue";
+import { useRouter } from 'vue-router';
 import { useToast } from "primevue/usetoast";
 import PickMaterial from '@/components/PickMaterial.vue';
 import PickProduct from '@/components/PickProduct.vue';
 import { useConfirm } from "primevue/useconfirm";
-import { Image, Message, Tag, ToggleSwitch } from 'primevue';
+import { Image, Message, MultiSelect, Tag, ToggleSwitch } from 'primevue';
 import { Form } from '@primevue/forms';
 // import { Material } from '@/classes/OrderItem';
 import { globalStore } from '@/stores';
@@ -273,6 +288,7 @@ import auth from '../services/auth';
 
 const { proxy } = getCurrentInstance();
 const confirm = useConfirm();
+const router = useRouter();
 
 const productToEdit = ref<any>({})
 const productEditDialog =  ref(false)
@@ -328,6 +344,10 @@ const sub_products = ref<any[]>([])
 
 const add_material_dialog = ref(false)
 
+const categories = ref<{ id: string; name: string }[]>([])
+const newProductCategoryIds = ref<string[]>([])
+const categoriesPageUrl = computed(() => router.resolve({ path: '/admin/categories' }).href)
+
 const newProductMaterialExcludeIds = computed<string[]>(() =>
     materials.value.map((material: { id: string }) => material.id)
 )
@@ -365,6 +385,59 @@ const backend_host = computed(() => {
 const backendUrl = computed(() => {
     return `http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}`;
 });
+
+let categoriesLoadGeneration = 0
+
+const loadCategories = async () => {
+    const generation = ++categoriesLoadGeneration
+    const pageSize = 200
+    const loaded: { id: string; name: string }[] = []
+
+    try {
+        let page = 1
+        while (true) {
+            const response = await axios.get(`${backendUrl.value}/api/categories`, {
+                params: {
+                    'page[number]': page,
+                    'page[size]': pageSize
+                },
+                headers: {
+                    Authorization: `Bearer ${auth.accessToken.value}`
+                }
+            })
+
+            if (generation !== categoriesLoadGeneration) {
+                return
+            }
+
+            const batch = response.data.data ?? []
+            loaded.push(...batch)
+            if (batch.length < pageSize) {
+                break
+            }
+            page++
+        }
+
+        categories.value = loaded
+    } catch {
+        if (generation !== categoriesLoadGeneration) {
+            return
+        }
+        toast.add({ severity: 'error', summary: 'Error', detail: 'Failed to load categories' })
+    }
+}
+
+const openProductAddDialog = () => {
+    newProductCategoryIds.value = []
+    loadCategories()
+    productAddDialog.value = true
+}
+
+const refreshCategoriesOnFocus = () => {
+    if (productAddDialog.value || productEditDialog.value) {
+        loadCategories()
+    }
+}
 
 
 // const onFileSelect = (event:any) => {
@@ -433,7 +506,9 @@ const prepareProductToEdit = (product: any) => {
         productToEdit.value.sub_products[i].index = i
     }
 
+    productToEdit.value.category_ids = (product.categories ?? []).map((category: { id: string }) => category.id)
 
+    loadCategories()
     productEditDialog.value = true
 }
 
@@ -477,6 +552,7 @@ const submitProduct = () => {
         price: Number(add_product_form.value.price.value),
         materials: materials.value,
         sub_products: sub_products.value,
+        category_ids: newProductCategoryIds.value,
         enable_inventory_consumption: newproduct_enable_inventory_consumption.value,
         enable_fixed_cost: newproduct_enable_fixed_cost.value,
         fixed_cost: Number(newproduct_fixed_cost.value),
@@ -495,6 +571,7 @@ const submitProduct = () => {
             await nextTick()
             newProductImageUpload.value?.upload()
             productAddDialog.value = false;
+            newProductCategoryIds.value = []
             loadProducts()
             // Optionally, refresh the product list or clear inputs
         })
@@ -599,6 +676,15 @@ const loadProducts = (first=0,rows=productsTableRowsPerPage.value) => {
 }
 
 loadProducts()
+
+onMounted(() => {
+    loadCategories()
+    window.addEventListener('focus', refreshCategoriesOnFocus)
+})
+
+onUnmounted(() => {
+    window.removeEventListener('focus', refreshCategoriesOnFocus)
+})
 
 
 </script>
