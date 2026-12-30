@@ -1236,6 +1236,19 @@ const submitOrder = () => {
 
     if (orderItems.value.length > 0){
 
+        const submitted_product_ids = new Set<string>()
+        const collect_product_ids = (items: any[]) => {
+            items.forEach((item: any) => {
+                if (item?.product?.id) {
+                    submitted_product_ids.add(item.product.id)
+                }
+                if (Array.isArray(item?.sub_items)) {
+                    collect_product_ids(item.sub_items)
+                }
+            })
+        }
+        collect_product_ids(orderItems.value)
+
         axios.post(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/orders`,
             {
                 meta: {
@@ -1253,7 +1266,7 @@ const submitOrder = () => {
         ).then((response) => {
             const display_id = response.data?.data?.display_id;
             toast.add({ severity: 'success', summary: 'Success', detail: display_id ? `Order ${display_id} in progress !` : 'Order in progress !', life: 3000,group:'br' });
-            refreshAvailabilities()
+            refreshAvailabilities(Array.from(submitted_product_ids))
             if (!is_collecting_money.value || is_auto_start_order.value){
                 getCurrentOrders()
             }
@@ -1353,12 +1366,12 @@ const products = ref([
 
 let availabilityController: AbortController | null = null
 
-const refreshAvailabilities = () => {
+const refreshAvailabilities = (ids?: string[]) => {
     if (products.value == null || products.value.length == 0) {
         return
     }
 
-    const product_ids = products.value.map((product) => product.id).join(",")
+    const product_ids = (ids && ids.length > 0 ? ids : products.value.map((product) => product.id)).join(",")
 
     if (availabilityController) {
         availabilityController.abort()
