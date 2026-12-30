@@ -969,7 +969,7 @@ const startWebsocket = () => {
         if (data.type == "topic_message") {
             if (data.topic_name == "order_finished"){
 
-                toast.removeGroup('br')
+                //toast.removeGroup('br')
                 toast.add({ severity: 'success', summary: 'Order Finished', detail: `order ( ${data.order_id} ) finished and is ready to be served !`, life: 3000,group:'br' });
 
                 const notification = new Notification();
@@ -982,7 +982,7 @@ const startWebsocket = () => {
 
 
                 getCurrentOrders()
-            }else {
+            }else if (data.topic_name != "order_submitted") {
                 const topicTitle = data.topic_name === 'print_failed' ? t('print_failed') : data.topic_name
 
                 const notification = new Notification();
@@ -993,7 +993,7 @@ const startWebsocket = () => {
                 notification.date = data.date
                 notifications.value.push(notification);
 
-                toast.removeGroup('br')
+                //toast.removeGroup('br')
                 toast.add({ severity: data.severity, summary: topicTitle, detail: data.message, life: 30000,group:'br' });
             }
         }
@@ -1250,8 +1250,9 @@ const submitOrder = () => {
                     'Accept-Language': proxy.$i18n.locale,
                 },
             },
-        ).then(() => {
-            toast.add({ severity: 'success', summary: 'Success', detail: 'Order in progress !', life: 3000,group:'br' });
+        ).then((response) => {
+            const display_id = response.data?.data?.display_id;
+            toast.add({ severity: 'success', summary: 'Success', detail: display_id ? `Order ${display_id} in progress !` : 'Order in progress !', life: 3000,group:'br' });
             refreshAvailabilities()
             if (!is_collecting_money.value || is_auto_start_order.value){
                 getCurrentOrders()

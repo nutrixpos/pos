@@ -47,6 +47,31 @@ func TestGetOrderDisplayId_ConcurrentUnique(t *testing.T) {
 	require.Len(t, seen, workers)
 }
 
+func TestGetOrderDisplayId_SelectsAllQueues(t *testing.T) {
+	env := testutil.NewTestEnv(t, testutil.BackendFromEnv())
+
+	settingsColl := env.Client.Database(env.Config.Databases[0].Database).Collection("settings")
+	_, err := settingsColl.UpdateOne(
+		context.Background(),
+		bson.M{},
+		bson.M{"$set": bson.M{"orders.queues": []models.OrderQueueSettings{
+			{Prefix: "A", Next: 1},
+			{Prefix: "B", Next: 1},
+		}}},
+	)
+	require.NoError(t, err)
+
+	svc := &OrderService{Logger: env.Logger, Config: env.Config}
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		id, err := svc.GetOrderDisplayId()
+		require.NoError(t, err)
+		seen[id[:1]] = true
+	}
+	assert.True(t, seen["A"], "expected queue A to be selected")
+	assert.True(t, seen["B"], "expected queue B to be selected")
+}
+
 // TestRefundItem_RetrySkipsInventoryReturn ensures a retried refund does not
 // return the same InventoryReturnQty to stock twice after the first attempt
 // already completed the inventory-return step.

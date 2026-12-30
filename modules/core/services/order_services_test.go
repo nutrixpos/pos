@@ -117,6 +117,31 @@ func TestOrderService_SubmitAndFinish(t *testing.T) {
 	assert.Equal(t, "finished", finished.State)
 }
 
+func TestOrderService_FinishOrderDoesNotConsumeQueueNumber(t *testing.T) {
+	env := newServiceEnv(t)
+	recipeSvc := &RecipeService{Logger: env.Logger, Config: env.Config}
+	created, err := recipeSvc.InsertNew(models.Product{Name: "Pizza", Price: 10})
+	require.NoError(t, err)
+
+	svc := newOrderSvc(env, "average")
+	first, err := svc.SubmitOrder(models.Order{
+		IsPayLater: true,
+		Items:      []models.OrderItem{{Product: models.Product{Id: created.Id}, Quantity: 1}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "A-1", first.DisplayId)
+
+	require.NoError(t, svc.StartOrder(first.Id, first.Items, "u"))
+	require.NoError(t, svc.FinishOrder(first.Id, "u"))
+
+	second, err := svc.SubmitOrder(models.Order{
+		IsPayLater: true,
+		Items:      []models.OrderItem{{Product: models.Product{Id: created.Id}, Quantity: 1}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "A-2", second.DisplayId)
+}
+
 func TestOrderService_GetOrders(t *testing.T) {
 	env := newServiceEnv(t)
 	seedServiceDoc(t, env, "orders", models.Order{Id: "o-1", DisplayId: "A-1", State: "pending", IsPaid: false})

@@ -778,14 +778,8 @@ func (os *OrderService) FinishOrder(order_id string, user_id string) (err error)
 		return err
 	}
 
-	display_id, err := os.GetOrderDisplayId()
-	if err != nil {
-		os.Logger.Error(err.Error())
-		return err
-	}
-
 	msg := models.WebsocketOrderFinishServerMessage{
-		OrderId: display_id,
+		OrderId: order.DisplayId,
 		WebsocketTopicServerMessage: models.WebsocketTopicServerMessage{
 			Type:      "topic_message",
 			TopicName: "order_finished",
@@ -833,7 +827,7 @@ func (os *OrderService) GetOrderDisplayId() (order_display_id string, err error)
 	random_queue_index := 0
 
 	if len(settings.Orders.Queues) > 1 {
-		random_queue_index = rand.Intn((len(settings.Orders.Queues)-1)-0) + 0
+		random_queue_index = rand.Intn(len(settings.Orders.Queues))
 	}
 	random_queue := settings.Orders.Queues[random_queue_index]
 
