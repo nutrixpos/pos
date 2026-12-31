@@ -760,27 +760,40 @@ const mainSearchTextChanged = (event:any) => {
     console.log(mainSearchText.value)
 }
 
+let currentOrdersRequestId = 0
+
 const getCurrentOrders = () => {
 
-    inProgressOrders.value = []
+    const requestId = ++currentOrdersRequestId
 
-    axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/orders?filter[is_paid]=false&filter[state]=!stashed`,{
-        headers: {
-            Authorization: `Bearer ${auth.accessToken.value}`
+    const headers = {
+        Authorization: `Bearer ${auth.accessToken.value}`
+    }
+
+    Promise.all([
+        axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/orders?filter[is_paid]=false&filter[state]=!stashed`, { headers }),
+        axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/orders?filter[is_paid]=true&filter[state]=in_progress&filter[state]=pending&filter[state]=!stashed`, { headers }),
+    ])
+    .then(([unpaidResponse, paidResponse]) => {
+        if (requestId !== currentOrdersRequestId) {
+            return
         }
-    })
-    .then(response => {
-        inProgressOrders.value = inProgressOrders.value.concat(response.data.data)
-    })
 
+        const orders = [
+            ...(unpaidResponse.data.data || []),
+            ...(paidResponse.data.data || []),
+        ]
 
-    axios.get(`http://${import.meta.env.VITE_APP_BACKEND_HOST}${import.meta.env.VITE_APP_MODULE_CORE_API_PREFIX}/api/orders?filter[is_paid]=true&filter[state]=in_progress&filter[state]=pending&filter[state]=!stashed`,{
-        headers: {
-            Authorization: `Bearer ${auth.accessToken.value}`
-        }
-    })
-    .then(response => {
-        inProgressOrders.value = inProgressOrders.value.concat(response.data.data)
+        const seen = new Set<string>()
+        const dedupedOrders = orders.filter((order: any) => {
+            if (seen.has(order.id)) {
+                return false
+            }
+            seen.add(order.id)
+            return true
+        })
+
+        inProgressOrders.value = dedupedOrders
     })
 
     
