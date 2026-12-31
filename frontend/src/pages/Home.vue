@@ -664,7 +664,8 @@ const updateOrderItemQuantity = (index:number, event: Event) => {
     const newTotalQuantity = currentQuantity - item.quantity + newQuantity
 
     const product = products.value.find(p => p.id == item.product.id)
-    if (product && product.enable_inventory_consumption && product.availability < newTotalQuantity) {
+    const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(product?.availability ?? 0), Math.abs(newTotalQuantity)) * 8
+    if (product && product.enable_inventory_consumption && product.availability + availabilityTolerance < newTotalQuantity) {
         toast.add({severity:'warn', summary: 'Insufficient availability', detail: `${item.product.name} has only ${product?.availability} left`,group: 'br'})
         input.value = String(item.quantity)
         return
