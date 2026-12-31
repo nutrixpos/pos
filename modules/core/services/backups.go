@@ -20,6 +20,7 @@ import (
 	"github.com/nutrixpos/pos/common/logger"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -44,6 +45,9 @@ const (
 	backupSectionProducts   = "products"
 	backupSectionCategories = "categories"
 	backupSectionSales      = "sales"
+	backupSectionSettings   = "settings"
+	backupSectionUsers      = "users"
+	backupSectionCustomers  = "customers"
 
 	backupBatchSize = 500
 )
@@ -57,6 +61,18 @@ type BackupSource struct {
 	Database string `json:"database"`
 }
 
+// BackupUser is the backup representation of an authenticated user, including
+// the password hash required for restored accounts to keep working passwords.
+type BackupUser struct {
+	ID           primitive.ObjectID `json:"id" bson:"_id,omitempty"`
+	Username     string             `json:"username" bson:"username"`
+	Email        string             `json:"email" bson:"email"`
+	PasswordHash string             `json:"password_hash" bson:"password_hash"`
+	Roles        []string           `json:"roles" bson:"roles"`
+	CreatedAt    time.Time          `json:"created_at" bson:"created_at"`
+	UpdatedAt    time.Time          `json:"updated_at" bson:"updated_at"`
+}
+
 // BackupPackage is the JSON document stored inside a backups ZIP.
 type BackupPackage struct {
 	Format     string               `json:"format"`
@@ -68,6 +84,9 @@ type BackupPackage struct {
 	Categories []models.Category    `json:"categories"`
 	Sales      []models.SalesPerDay `json:"sales"`
 	Orders     []models.Order       `json:"orders"`
+	Settings   []models.Settings    `json:"settings"`
+	Users      []BackupUser         `json:"users"`
+	Customers  []models.Customer    `json:"customers"`
 	Warnings   []string             `json:"warnings,omitempty"`
 }
 
@@ -81,6 +100,9 @@ type BackupSectionCounts struct {
 	Sales           int `json:"sales"`
 	Orders          int `json:"orders"`
 	Images          int `json:"images"`
+	Settings        int `json:"settings"`
+	Users           int `json:"users"`
+	Customers       int `json:"customers"`
 }
 
 // BackupPreview is returned before a destructive import so the UI can show
@@ -169,6 +191,9 @@ func (cs *BackupService) BuildExport(ctx context.Context) (BackupPackage, error)
 		Categories: make([]models.Category, 0),
 		Sales:      make([]models.SalesPerDay, 0),
 		Orders:     make([]models.Order, 0),
+		Settings:   make([]models.Settings, 0),
+		Users:      make([]BackupUser, 0),
+		Customers:  make([]models.Customer, 0),
 	}
 
 	if err := findAllDocuments(ctx, db.Collection("materials"), bson.D{{Key: "name", Value: 1}}, &pkg.Materials); err != nil {
@@ -186,6 +211,15 @@ func (cs *BackupService) BuildExport(ctx context.Context) (BackupPackage, error)
 	if err := findAllDocuments(ctx, db.Collection("orders"), bson.D{{Key: "submitted_at", Value: 1}}, &pkg.Orders); err != nil {
 		return pkg, err
 	}
+	if err := findAllDocuments(ctx, db.Collection("settings"), bson.D{{Key: "id", Value: 1}}, &pkg.Settings); err != nil {
+		return pkg, err
+	}
+	if err := findAllDocuments(ctx, db.Collection("users"), bson.D{{Key: "username", Value: 1}}, &pkg.Users); err != nil {
+		return pkg, err
+	}
+	if err := findAllDocuments(ctx, db.Collection("customers"), bson.D{{Key: "name", Value: 1}}, &pkg.Customers); err != nil {
+		return pkg, err
+	}
 
 	if pkg.Materials == nil {
 		pkg.Materials = make([]models.Material, 0)
@@ -201,6 +235,15 @@ func (cs *BackupService) BuildExport(ctx context.Context) (BackupPackage, error)
 	}
 	if pkg.Orders == nil {
 		pkg.Orders = make([]models.Order, 0)
+	}
+	if pkg.Settings == nil {
+		pkg.Settings = make([]models.Settings, 0)
+	}
+	if pkg.Users == nil {
+		pkg.Users = make([]BackupUser, 0)
+	}
+	if pkg.Customers == nil {
+		pkg.Customers = make([]models.Customer, 0)
 	}
 
 	for i := range pkg.Materials {
@@ -419,12 +462,21 @@ func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, 
 		return err
 	}
 
-	wipes := make([]string, 0, 5)
+	wipes := make([]string, 0, 8)
 	if opts.Has(backupSectionMaterials) {
 		wipes = append(wipes, "materials", "recipes", "categories")
 	}
 	if opts.Has(backupSectionSales) {
 		wipes = append(wipes, cs.salesCollectionName(), "orders")
+	}
+	if opts.Has(backupSectionSettings) {
+		wipes = append(wipes, "settings")
+	}
+	if opts.Has(backupSectionUsers) {
+		wipes = append(wipes, "users")
+	}
+	if opts.Has(backupSectionCustomers) {
+		wipes = append(wipes, "customers")
 	}
 
 	for _, name := range wipes {
@@ -492,6 +544,42 @@ func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, 
 			return fmt.Errorf("failed to restore categories: %w", err)
 		}
 		result.Imported.Categories = len(docs)
+	}
+
+	if opts.Has(backupSectionSettings) {
+		docs := make([]interface{}, 0, len(pkg.Settings))
+		for _, settings := range pkg.Settings {
+			docs = append(docs, settings)
+		}
+
+		if err := insertBackupDocs(ctx, db.Collection("settings"), docs); err != nil {
+			return fmt.Errorf("failed to restore settings: %w", err)
+		}
+		result.Imported.Settings = len(docs)
+	}
+
+	if opts.Has(backupSectionUsers) {
+		docs := make([]interface{}, 0, len(pkg.Users))
+		for _, user := range pkg.Users {
+			docs = append(docs, user)
+		}
+
+		if err := insertBackupDocs(ctx, db.Collection("users"), docs); err != nil {
+			return fmt.Errorf("failed to restore users: %w", err)
+		}
+		result.Imported.Users = len(docs)
+	}
+
+	if opts.Has(backupSectionCustomers) {
+		docs := make([]interface{}, 0, len(pkg.Customers))
+		for _, customer := range pkg.Customers {
+			docs = append(docs, customer)
+		}
+
+		if err := insertBackupDocs(ctx, db.Collection("customers"), docs); err != nil {
+			return fmt.Errorf("failed to restore customers: %w", err)
+		}
+		result.Imported.Customers = len(docs)
 	}
 
 	if opts.Has(backupSectionSales) {
@@ -700,6 +788,24 @@ func (cs *BackupService) CurrentCounts(ctx context.Context) (BackupSectionCounts
 	}
 	counts.Orders = int(orders)
 
+	settings, err := db.Collection("settings").CountDocuments(ctx, bson.M{})
+	if err != nil {
+		return counts, err
+	}
+	counts.Settings = int(settings)
+
+	users, err := db.Collection("users").CountDocuments(ctx, bson.M{})
+	if err != nil {
+		return counts, err
+	}
+	counts.Users = int(users)
+
+	customers, err := db.Collection("customers").CountDocuments(ctx, bson.M{})
+	if err != nil {
+		return counts, err
+	}
+	counts.Customers = int(customers)
+
 	return counts, nil
 }
 
@@ -842,6 +948,31 @@ func validateBackupPackage(pkg *BackupPackage) ([]string, error) {
 		categoryIDs[category.Id] = struct{}{}
 	}
 
+	customerIDs := make(map[string]struct{}, len(pkg.Customers))
+	for i := range pkg.Customers {
+		customer := &pkg.Customers[i]
+		if strings.TrimSpace(customer.Id) == "" {
+			return nil, fmt.Errorf("%w: customer at index %d has no id", ErrInvalidBackup, i+1)
+		}
+		if _, exists := customerIDs[customer.Id]; exists {
+			return nil, fmt.Errorf("%w: duplicate customer id %q", ErrInvalidBackup, customer.Id)
+		}
+		customerIDs[customer.Id] = struct{}{}
+	}
+
+	userIDs := make(map[string]struct{}, len(pkg.Users))
+	for i := range pkg.Users {
+		user := &pkg.Users[i]
+		if user.ID.IsZero() {
+			return nil, fmt.Errorf("%w: user at index %d has no id", ErrInvalidBackup, i+1)
+		}
+		userID := user.ID.Hex()
+		if _, exists := userIDs[userID]; exists {
+			return nil, fmt.Errorf("%w: duplicate user id %q", ErrInvalidBackup, userID)
+		}
+		userIDs[userID] = struct{}{}
+	}
+
 	orderIDs := make(map[string]struct{}, len(pkg.Orders))
 	for i := range pkg.Orders {
 		order := &pkg.Orders[i]
@@ -888,6 +1019,9 @@ func validateBackupImportSelection(opts BackupImportOptions, pkg *BackupPackage)
 		backupSectionProducts:   {},
 		backupSectionCategories: {},
 		backupSectionSales:      {},
+		backupSectionSettings:   {},
+		backupSectionUsers:      {},
+		backupSectionCustomers:  {},
 	}
 	for section := range opts.Sections {
 		if _, ok := knownSections[section]; !ok {
@@ -920,6 +1054,15 @@ func validateBackupImportSelection(opts BackupImportOptions, pkg *BackupPackage)
 	if opts.Has(backupSectionSales) && (pkg.Sales == nil || pkg.Orders == nil) {
 		return fmt.Errorf("%w: archive must contain both sales and orders sections", ErrInvalidBackup)
 	}
+	if opts.Has(backupSectionSettings) && pkg.Settings == nil {
+		return fmt.Errorf("%w: archive has no settings section", ErrInvalidBackup)
+	}
+	if opts.Has(backupSectionUsers) && pkg.Users == nil {
+		return fmt.Errorf("%w: archive has no users section", ErrInvalidBackup)
+	}
+	if opts.Has(backupSectionCustomers) && pkg.Customers == nil {
+		return fmt.Errorf("%w: archive has no customers section", ErrInvalidBackup)
+	}
 
 	return nil
 }
@@ -931,6 +1074,9 @@ func backupCountsFromPackage(pkg *BackupPackage, images int) BackupSectionCounts
 		Categories: len(pkg.Categories),
 		Sales:      len(pkg.Sales),
 		Orders:     len(pkg.Orders),
+		Settings:   len(pkg.Settings),
+		Users:      len(pkg.Users),
+		Customers:  len(pkg.Customers),
 		Images:     images,
 	}
 	for _, material := range pkg.Materials {

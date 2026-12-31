@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 func newBackupTestService(t *testing.T) (*testutil.TestEnv, *BackupService) {
@@ -29,6 +30,8 @@ func newBackupTestService(t *testing.T) (*testutil.TestEnv, *BackupService) {
 
 	return env, &BackupService{Logger: env.Logger, Config: env.Config}
 }
+
+var backupTestUserID = primitive.NewObjectID()
 
 func seedBackupTestData(t *testing.T, env *testutil.TestEnv) {
 	t.Helper()
@@ -76,6 +79,21 @@ func seedBackupTestData(t *testing.T, env *testutil.TestEnv) {
 		DisplayId:   "A-5",
 		SubmittedAt: time.Now(),
 		State:       "finished",
+	})
+	seedServiceDoc(t, env, "customers", models.Customer{
+		Id:      "customer-1",
+		Name:    "Alice",
+		Phone:   "123",
+		Address: "Street 1",
+	})
+	seedServiceDoc(t, env, "users", BackupUser{
+		ID:           backupTestUserID,
+		Username:     "admin",
+		Email:        "admin@example.com",
+		PasswordHash: "hashed-password",
+		Roles:        []string{"superuser"},
+		CreatedAt:    time.Now().UTC(),
+		UpdatedAt:    time.Now().UTC(),
 	})
 
 	require.NoError(t, os.WriteFile(filepath.Join(env.Config.UploadsPath, "pizza.png"), []byte("image-bytes"), 0o644))
@@ -238,6 +256,119 @@ func TestBackupExportImportRoundTrip(t *testing.T) {
 	assert.Equal(t, uint32(6), settings.Orders.Queues[0].Next)
 }
 
+func TestBackupSettingsUsersCustomersRoundTrip(t *testing.T) {
+	env, svc := newBackupTestService(t)
+	seedBackupTestData(t, env)
+
+	originalSettings, err := (&SettingsService{Logger: env.Logger, Config: env.Config}).GetSettings()
+	require.NoError(t, err)
+
+	pkg, err := svc.BuildExport(context.Background())
+	require.NoError(t, err)
+	require.Len(t, pkg.Settings, 1)
+	require.Len(t, pkg.Users, 1)
+	require.Len(t, pkg.Customers, 1)
+
+	exportPath := filepath.Join(t.TempDir(), "export.zip")
+	require.NoError(t, svc.WriteBackupZIP(context.Background(), &pkg, exportPath))
+
+	preview, err := svc.PreviewZip(context.Background(), exportPath)
+	require.NoError(t, err)
+	assert.Equal(t, 1, preview.Sections.Settings)
+	assert.Equal(t, 1, preview.Sections.Users)
+	assert.Equal(t, 1, preview.Sections.Customers)
+
+	// Overwrite settings and add extra account/customer records that must be
+	// removed by the replace import.
+	originalSettings.Language = models.LanguageSettings{Code: "fr", Language: "French"}
+	require.NoError(t, (&SettingsService{Logger: env.Logger, Config: env.Config}).UpdateSettings(originalSettings))
+	seedServiceDoc(t, env, "customers", models.Customer{Id: "customer-extra", Name: "Extra"})
+	seedServiceDoc(t, env, "users", BackupUser{
+		ID:           primitive.NewObjectID(),
+		Username:     "extra",
+		PasswordHash: "extra-hash",
+		Roles:        []string{"cashier"},
+	})
+
+	result, err := svc.ImportZip(context.Background(), exportPath, BackupImportOptions{
+		Sections: map[string]bool{
+			backupSectionMaterials:  true,
+			backupSectionProducts:   true,
+			backupSectionCategories: true,
+			backupSectionSales:      true,
+			backupSectionSettings:   true,
+			backupSectionUsers:      true,
+			backupSectionCustomers:  true,
+		},
+		IncludeStock:  true,
+		IncludeImages: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Imported.Settings)
+	assert.Equal(t, 1, result.Imported.Users)
+	assert.Equal(t, 1, result.Imported.Customers)
+
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "settings", bson.M{}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "users", bson.M{}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "customers", bson.M{}))
+
+	var restoredSettings models.Settings
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("settings").
+		FindOne(context.Background(), bson.M{}).Decode(&restoredSettings))
+	assert.Equal(t, "en", restoredSettings.Language.Code)
+	// The restored settings document is used by order counter advancement.
+	require.Len(t, restoredSettings.Orders.Queues, 1)
+	assert.Equal(t, uint32(6), restoredSettings.Orders.Queues[0].Next)
+
+	var restoredUser BackupUser
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("users").
+		FindOne(context.Background(), bson.M{"username": "admin"}).Decode(&restoredUser))
+	assert.Equal(t, backupTestUserID, restoredUser.ID)
+	assert.Equal(t, "hashed-password", restoredUser.PasswordHash)
+	assert.Equal(t, []string{"superuser"}, restoredUser.Roles)
+
+	var restoredCustomer models.Customer
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("customers").
+		FindOne(context.Background(), bson.M{"id": "customer-1"}).Decode(&restoredCustomer))
+	assert.Equal(t, "Alice", restoredCustomer.Name)
+}
+
+func TestBackupImportMissingNewSections(t *testing.T) {
+	pkg := &BackupPackage{
+		Format:  BackupFormat,
+		Version: BackupVersion,
+	}
+
+	for _, section := range []string{
+		backupSectionSettings,
+		backupSectionUsers,
+		backupSectionCustomers,
+	} {
+		t.Run(section, func(t *testing.T) {
+			err := validateBackupImportSelection(BackupImportOptions{
+				Sections: map[string]bool{section: true},
+			}, pkg)
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, ErrInvalidBackup))
+		})
+	}
+
+	err := validateBackupImportSelection(BackupImportOptions{
+		Sections: map[string]bool{
+			backupSectionSettings:  true,
+			backupSectionUsers:     true,
+			backupSectionCustomers: true,
+		},
+	}, &BackupPackage{
+		Format:    BackupFormat,
+		Version:   BackupVersion,
+		Settings:  []models.Settings{},
+		Users:     []BackupUser{},
+		Customers: []models.Customer{},
+	})
+	require.NoError(t, err)
+}
+
 func TestBackupImportWithoutStockOrImages(t *testing.T) {
 	env, svc := newBackupTestService(t)
 	seedBackupTestData(t, env)
@@ -391,6 +522,9 @@ func TestBackupImportDependencies(t *testing.T) {
 		{"categories without products", BackupImportOptions{Sections: map[string]bool{backupSectionCategories: true}}},
 		{"stock without materials", BackupImportOptions{Sections: map[string]bool{backupSectionProducts: true, backupSectionMaterials: false}, IncludeStock: true}},
 		{"images without products", BackupImportOptions{Sections: map[string]bool{backupSectionMaterials: true}, IncludeImages: true}},
+		{"settings missing", BackupImportOptions{Sections: map[string]bool{backupSectionSettings: true}}},
+		{"users missing", BackupImportOptions{Sections: map[string]bool{backupSectionUsers: true}}},
+		{"customers missing", BackupImportOptions{Sections: map[string]bool{backupSectionCustomers: true}}},
 	}
 
 	for _, tt := range tests {

@@ -16,6 +16,8 @@ import (
 	"github.com/nutrixpos/pos/modules/core/services"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 func seedBackupHandlerData(t *testing.T, env *testutil.TestEnv, uploads string) {
@@ -35,6 +37,13 @@ func seedBackupHandlerData(t *testing.T, env *testutil.TestEnv, uploads string) 
 	seed(t, env, "categories", models.Category{Id: "c-1", Name: "Mains", Products: []models.Product{{Id: "p-1"}}})
 	seed(t, env, "sales", models.SalesPerDay{Date: "2026-01-01", Orders: []models.SalesPerDayOrder{{Id: "o-1"}}})
 	seed(t, env, "orders", models.Order{Id: "o-1", DisplayId: "A-1"})
+	seed(t, env, "customers", models.Customer{Id: "cust-1", Name: "Alice"})
+	seed(t, env, "users", services.BackupUser{
+		ID:           primitive.NewObjectID(),
+		Username:     "admin",
+		PasswordHash: "hash",
+		Roles:        []string{"superuser"},
+	})
 
 	require.NoError(t, os.WriteFile(filepath.Join(uploads, "pizza.png"), []byte("image"), 0o644))
 }
@@ -118,11 +127,14 @@ func TestBackupPreviewAndImportHandlers(t *testing.T) {
 	assert.Equal(t, 1, preview.Sections.Categories)
 	assert.Equal(t, 1, preview.Sections.Sales)
 	assert.Equal(t, 1, preview.Sections.Orders)
+	assert.Equal(t, 1, preview.Sections.Settings)
+	assert.Equal(t, 1, preview.Sections.Users)
+	assert.Equal(t, 1, preview.Sections.Customers)
 	assert.True(t, preview.HasStock)
 	assert.True(t, preview.HasImages)
 
 	importReq := multipartBackupRequest(t, "/api/backups/import", zipPath, map[string]string{
-		"sections":       "materials,products,categories,sales",
+		"sections":       "materials,products,categories,sales,settings,users,customers",
 		"include_stock":  "true",
 		"include_images": "true",
 	})
@@ -136,7 +148,19 @@ func TestBackupPreviewAndImportHandlers(t *testing.T) {
 	assert.Equal(t, 1, result.Imported.Categories)
 	assert.Equal(t, 1, result.Imported.Sales)
 	assert.Equal(t, 1, result.Imported.Orders)
+	assert.Equal(t, 1, result.Imported.Settings)
+	assert.Equal(t, 1, result.Imported.Users)
+	assert.Equal(t, 1, result.Imported.Customers)
 	require.NotEmpty(t, result.BackupFile)
+
+	var restoredCustomer models.Customer
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("customers").
+		FindOne(context.Background(), bson.M{"id": "cust-1"}).Decode(&restoredCustomer))
+	assert.Equal(t, "Alice", restoredCustomer.Name)
+	var restoredUser services.BackupUser
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("users").
+		FindOne(context.Background(), bson.M{"username": "admin"}).Decode(&restoredUser))
+	assert.Equal(t, "hash", restoredUser.PasswordHash)
 
 	downloadRec := doRequest(t, router, http.MethodGet, "/api/backups/files/"+result.BackupFile, "")
 	require.Equal(t, http.StatusOK, downloadRec.Code)
