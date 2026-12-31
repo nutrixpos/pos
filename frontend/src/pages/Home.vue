@@ -76,7 +76,19 @@
                                             &nbsp;
                                         </div>
                                         <p class="w-6" style="text-overflow:ellipsis"><strong>{{ item.product.name }}</strong></p>
-                                        <P>x{{ item.quantity }}</P>
+                                        <div class="flex align-items-center">
+                                            <span class="mr-1">x</span>
+                                            <InputText
+                                                :model-value="String(item.quantity)"
+                                                type="number"
+                                                min="0"
+                                                step="any"
+                                                size="small"
+                                                style="width:4.5rem;"
+                                                :aria-label="t('quantity')"
+                                                @change="updateOrderItemQuantity(index, $event)"
+                                            />
+                                        </div>
                                         <p>{{ item.price }} {{t('egp')}}</p>
                                         <div>
                                             <Button icon="pi pi-pencil" size="small" style="width:2rem;height: 2rem;" aria-label="Edit" severity="secondary" @click="itemToEditIndex = index; edit_item_dialog=true" class="mr-1"/>
@@ -624,6 +636,43 @@ const decreaseOrderItemQty = (index:number) => {
     }else {
         orderItems.value.splice(index,1)
     }
+}
+
+const updateOrderItemQuantity = (index:number, event: Event) => {
+    const input = event.target as HTMLInputElement
+    const item = orderItems.value[index]
+
+    if (!item) {
+        return
+    }
+
+    const newQuantity = Number(input.value)
+
+    if (!Number.isFinite(newQuantity) || newQuantity <= 0) {
+        input.value = String(item.quantity)
+        return
+    }
+
+    if (newQuantity === item.quantity) {
+        input.value = String(item.quantity)
+        return
+    }
+
+    const currentQuantity = orderItems.value.reduce((total, current) => {
+        return current.product.id == item.product.id ? total + current.quantity : total
+    }, 0)
+    const newTotalQuantity = currentQuantity - item.quantity + newQuantity
+
+    const product = products.value.find(p => p.id == item.product.id)
+    const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(product?.availability ?? 0), Math.abs(newTotalQuantity)) * 8
+    if (product && product.enable_inventory_consumption && product.availability + availabilityTolerance < newTotalQuantity) {
+        toast.add({severity:'warn', summary: 'Insufficient availability', detail: `${item.product.name} has only ${product?.availability} left`,group: 'br'})
+        input.value = String(item.quantity)
+        return
+    }
+
+    item.quantity = newQuantity
+    item.price = item.quantity * item.product.price
 }
 
 watch(new_order_delivery_customer, (new_val) => {
