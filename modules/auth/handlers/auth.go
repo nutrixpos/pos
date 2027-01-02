@@ -10,6 +10,7 @@ import (
 	"github.com/nutrixpos/pos/common/logger"
 	"github.com/nutrixpos/pos/modules/auth/middlewares"
 	"github.com/nutrixpos/pos/modules/auth/models"
+	"github.com/nutrixpos/pos/modules/core/services"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -84,8 +85,9 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	restoring := services.IsUserRestoreInProgress()
 	var defaultRoles []string
-	if count == 0 {
+	if count == 0 && !restoring {
 		defaultRoles = []string{"superuser"}
 	} else {
 		defaultRoles = []string{"cashier"}

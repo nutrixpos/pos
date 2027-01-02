@@ -149,7 +149,7 @@ func TestBackupPreviewAndImportHandlers(t *testing.T) {
 	assert.Equal(t, 1, result.Imported.Sales)
 	assert.Equal(t, 1, result.Imported.Orders)
 	assert.Equal(t, 1, result.Imported.Settings)
-	assert.Equal(t, 1, result.Imported.Users)
+	assert.Equal(t, 0, result.Imported.Users)
 	assert.Equal(t, 1, result.Imported.Customers)
 	require.NotEmpty(t, result.BackupFile)
 

@@ -620,7 +620,9 @@ const increaseOrderItemQty = (index:number) => {
 
 
     const product = products.value.find(p => p.id == orderItems.value[index].product.id)
-    if (product && product.enable_inventory_consumption && product.availability < ( currentQuantity + 1)) {
+    const newTotalQuantity = currentQuantity + 1
+    const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(product?.availability ?? 0), Math.abs(newTotalQuantity)) * 8
+    if (product && product.enable_inventory_consumption && product.availability + availabilityTolerance < newTotalQuantity) {
         toast.add({severity:'warn', summary: 'Insufficient availability', detail: `${orderItems.value[index].product.name} has only ${product?.availability} left`,group: 'br'})
         return
     }
@@ -673,6 +675,8 @@ const updateOrderItemQuantity = (index:number, event: Event) => {
 
     item.quantity = newQuantity
     item.price = item.quantity * item.product.price
+    item.ValidateAllMaterials()
+    item.ValidateItem()
 }
 
 watch(new_order_delivery_customer, (new_val) => {
@@ -1211,7 +1215,9 @@ const addItem = async (item) => {
 
 
     const product = products.value.find(p => p.id == item.id)
-    if (product && product.enable_inventory_consumption && product.availability < ( currentQuantity + 1)) {
+    const newTotalQuantity = currentQuantity + 1
+    const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(product?.availability ?? 0), Math.abs(newTotalQuantity)) * 8
+    if (product && product.enable_inventory_consumption && product.availability + availabilityTolerance < newTotalQuantity) {
         toast.add({severity:'warn', summary: 'Insufficient availability', detail: `${item.name} has only ${product?.availability} left`,group: 'br'})
         return
     }

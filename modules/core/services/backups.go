@@ -456,8 +456,8 @@ func (cs *BackupService) ImportZip(ctx context.Context, zipPath string, opts Bac
 	return result, nil
 }
 
-func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, images map[string][]byte, opts BackupImportOptions, result *BackupImportResult, warnings *[]string) error {
-	db, err := cs.database()
+func (bs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, images map[string][]byte, opts BackupImportOptions, result *BackupImportResult, warnings *[]string) error {
+	db, err := bs.database()
 	if err != nil {
 		return err
 	}
@@ -467,13 +467,10 @@ func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, 
 		wipes = append(wipes, "materials", "recipes", "categories")
 	}
 	if opts.Has(backupSectionSales) {
-		wipes = append(wipes, cs.salesCollectionName(), "orders")
+		wipes = append(wipes, bs.salesCollectionName(), "orders")
 	}
 	if opts.Has(backupSectionSettings) {
 		wipes = append(wipes, "settings")
-	}
-	if opts.Has(backupSectionUsers) {
-		wipes = append(wipes, "users")
 	}
 	if opts.Has(backupSectionCustomers) {
 		wipes = append(wipes, "customers")
@@ -521,7 +518,7 @@ func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, 
 		result.Imported.Products = len(docs)
 
 		if opts.IncludeImages {
-			result.Imported.Images = cs.restoreBackupImages(pkg, images, warnings)
+			result.Imported.Images = bs.restoreBackupImages(pkg, images, warnings)
 			for _, product := range pkg.Products {
 				if product.ImageURL == "" {
 					continue
@@ -559,15 +556,11 @@ func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, 
 	}
 
 	if opts.Has(backupSectionUsers) {
-		docs := make([]interface{}, 0, len(pkg.Users))
-		for _, user := range pkg.Users {
-			docs = append(docs, user)
-		}
-
-		if err := insertBackupDocs(ctx, db.Collection("users"), docs); err != nil {
+		importedUsers, err := bs.restoreBackupUsers(ctx, db, pkg.Users)
+		if err != nil {
 			return fmt.Errorf("failed to restore users: %w", err)
 		}
-		result.Imported.Users = len(docs)
+		result.Imported.Users = importedUsers
 	}
 
 	if opts.Has(backupSectionCustomers) {
@@ -595,19 +588,121 @@ func (cs *BackupService) replaceBackup(ctx context.Context, pkg *BackupPackage, 
 		for _, sale := range pkg.Sales {
 			salesDocs = append(salesDocs, sale)
 		}
-		if err := insertBackupDocs(ctx, db.Collection(cs.salesCollectionName()), salesDocs); err != nil {
+		if err := insertBackupDocs(ctx, db.Collection(bs.salesCollectionName()), salesDocs); err != nil {
 			return fmt.Errorf("failed to restore sales: %w", err)
 		}
 
 		result.Imported.Orders = len(orderDocs)
 		result.Imported.Sales = len(salesDocs)
+	}
 
-		if err := cs.advanceOrderDisplayCounters(ctx, pkg.Orders); err != nil {
+	if opts.Has(backupSectionSettings) || opts.Has(backupSectionSales) {
+		if err := bs.advanceOrderDisplayCounters(ctx); err != nil {
 			addBackupWarning(warnings, "could not advance order display id counters: %v", err)
 		}
 	}
 
 	return nil
+}
+
+// testHookDuringUserRestore is a test-only hook invoked after archived users
+// have been written but before stale live users are removed.
+var testHookDuringUserRestore func() error
+
+func userHasSuperuserRole(roles []string) bool {
+	for _, role := range roles {
+		if role == "superuser" {
+			return true
+		}
+	}
+	return false
+}
+
+func (cs *BackupService) restoreBackupUsers(ctx context.Context, db *mongo.Database, users []BackupUser) (int, error) {
+	done := BeginUserRestore()
+	defer done()
+
+	collection := db.Collection("users")
+
+	type liveUser struct {
+		ID       primitive.ObjectID `bson:"_id"`
+		Username string             `bson:"username"`
+		Roles    []string           `bson:"roles"`
+	}
+
+	cursor, err := collection.Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"_id": 1, "username": 1, "roles": 1}))
+	if err != nil {
+		return 0, err
+	}
+
+	var liveUsers []liveUser
+	liveByID := make(map[primitive.ObjectID]liveUser)
+	superuserUsernames := make(map[string]struct{})
+	for cursor.Next(ctx) {
+		var doc liveUser
+		if err := cursor.Decode(&doc); err != nil {
+			_ = cursor.Close(ctx)
+			return 0, err
+		}
+		liveUsers = append(liveUsers, doc)
+		liveByID[doc.ID] = doc
+		if userHasSuperuserRole(doc.Roles) && doc.Username != "" {
+			superuserUsernames[doc.Username] = struct{}{}
+		}
+	}
+	if err := cursor.Err(); err != nil {
+		_ = cursor.Close(ctx)
+		return 0, err
+	}
+	_ = cursor.Close(ctx)
+
+	restorable := make([]BackupUser, 0, len(users))
+	for i := range users {
+		user := users[i]
+		if userHasSuperuserRole(user.Roles) {
+			continue
+		}
+		if live, ok := liveByID[user.ID]; ok && userHasSuperuserRole(live.Roles) {
+			continue
+		}
+		if _, ok := superuserUsernames[user.Username]; ok {
+			continue
+		}
+		restorable = append(restorable, user)
+	}
+
+	archivedIDs := make(map[primitive.ObjectID]struct{}, len(restorable))
+	for i := range restorable {
+		user := restorable[i]
+		archivedIDs[user.ID] = struct{}{}
+		if _, err := collection.ReplaceOne(ctx, bson.M{"_id": user.ID}, user, options.Replace().SetUpsert(true)); err != nil {
+			return 0, err
+		}
+	}
+
+	if testHookDuringUserRestore != nil {
+		if err := testHookDuringUserRestore(); err != nil {
+			return 0, err
+		}
+	}
+
+	if len(users) == 0 {
+		return len(restorable), nil
+	}
+
+	for _, live := range liveUsers {
+		if userHasSuperuserRole(live.Roles) {
+			continue
+		}
+		if _, ok := archivedIDs[live.ID]; ok {
+			continue
+		}
+		if _, err := collection.DeleteOne(ctx, bson.M{"_id": live.ID}); err != nil {
+			return 0, err
+		}
+	}
+
+	return len(restorable), nil
 }
 
 func insertBackupDocs(ctx context.Context, collection *mongo.Collection, docs []interface{}) error {
@@ -662,7 +757,16 @@ func (cs *BackupService) restoreBackupImages(pkg *BackupPackage, images map[stri
 	return restored
 }
 
-func (cs *BackupService) advanceOrderDisplayCounters(ctx context.Context, orders []models.Order) error {
+func (cs *BackupService) advanceOrderDisplayCounters(ctx context.Context) error {
+	db, err := cs.database()
+	if err != nil {
+		return err
+	}
+
+	var orders []models.Order
+	if err := findAllDocuments(ctx, db.Collection("orders"), nil, &orders); err != nil {
+		return err
+	}
 	if len(orders) == 0 {
 		return nil
 	}
@@ -704,11 +808,6 @@ func (cs *BackupService) advanceOrderDisplayCounters(ctx context.Context, orders
 	}
 	if !changed {
 		return nil
-	}
-
-	db, err := cs.database()
-	if err != nil {
-		return err
 	}
 
 	filter := bson.M{}
@@ -1054,8 +1153,22 @@ func validateBackupImportSelection(opts BackupImportOptions, pkg *BackupPackage)
 	if opts.Has(backupSectionSales) && (pkg.Sales == nil || pkg.Orders == nil) {
 		return fmt.Errorf("%w: archive must contain both sales and orders sections", ErrInvalidBackup)
 	}
-	if opts.Has(backupSectionSettings) && pkg.Settings == nil {
-		return fmt.Errorf("%w: archive has no settings section", ErrInvalidBackup)
+	if opts.Has(backupSectionSettings) {
+		if pkg.Settings == nil {
+			return fmt.Errorf("%w: archive has no settings section", ErrInvalidBackup)
+		}
+		if len(pkg.Settings) != 1 {
+			return fmt.Errorf("%w: archive must contain exactly one settings document", ErrInvalidBackup)
+		}
+		queues := pkg.Settings[0].Orders.Queues
+		if len(queues) == 0 {
+			return fmt.Errorf("%w: archive settings document has no order queues", ErrInvalidBackup)
+		}
+		for _, queue := range queues {
+			if strings.TrimSpace(queue.Prefix) == "" {
+				return fmt.Errorf("%w: archive settings document has an order queue without a prefix", ErrInvalidBackup)
+			}
+		}
 	}
 	if opts.Has(backupSectionUsers) && pkg.Users == nil {
 		return fmt.Errorf("%w: archive has no users section", ErrInvalidBackup)

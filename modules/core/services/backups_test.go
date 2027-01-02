@@ -305,7 +305,7 @@ func TestBackupSettingsUsersCustomersRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Imported.Settings)
-	assert.Equal(t, 1, result.Imported.Users)
+	assert.Equal(t, 0, result.Imported.Users)
 	assert.Equal(t, 1, result.Imported.Customers)
 
 	assert.Equal(t, int64(1), countServiceDocs(t, env, "settings", bson.M{}))
@@ -333,6 +333,199 @@ func TestBackupSettingsUsersCustomersRoundTrip(t *testing.T) {
 	assert.Equal(t, "Alice", restoredCustomer.Name)
 }
 
+func TestBackupSettingsOnlyImportAdvancesCountersFromRetainedOrders(t *testing.T) {
+	env, svc := newBackupTestService(t)
+	seedBackupTestData(t, env)
+	seedServiceDoc(t, env, "orders", models.Order{Id: "order-retained", DisplayId: "A-9"})
+
+	pkg := &BackupPackage{
+		Format:  BackupFormat,
+		Version: BackupVersion,
+		Settings: []models.Settings{{
+			Orders: models.OrderSettings{
+				Queues: []models.OrderQueueSettings{{Prefix: "A", Next: 3}},
+			},
+		}},
+	}
+	path := filepath.Join(t.TempDir(), "backups.zip")
+	writeBackupTestZip(t, path, pkg, nil)
+
+	result, err := svc.ImportZip(context.Background(), path, BackupImportOptions{
+		Sections: map[string]bool{backupSectionSettings: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Imported.Settings)
+	assert.Equal(t, 0, result.Imported.Orders)
+
+	assert.Equal(t, int64(2), countServiceDocs(t, env, "orders", bson.M{}))
+
+	restoredSettings, err := (&SettingsService{Logger: env.Logger, Config: env.Config}).GetSettings()
+	require.NoError(t, err)
+	require.Len(t, restoredSettings.Orders.Queues, 1)
+	assert.Equal(t, uint32(10), restoredSettings.Orders.Queues[0].Next)
+}
+
+func TestBackupUserRestoreEmptyArchiveKeepsLiveUsers(t *testing.T) {
+	env, svc := newBackupTestService(t)
+	seedBackupTestData(t, env)
+	seedServiceDoc(t, env, "users", BackupUser{
+		ID:           primitive.NewObjectID(),
+		Username:     "extra",
+		PasswordHash: "extra-hash",
+		Roles:        []string{"cashier"},
+	})
+
+	pkg := &BackupPackage{
+		Format:  BackupFormat,
+		Version: BackupVersion,
+		Users:   []BackupUser{},
+	}
+	path := filepath.Join(t.TempDir(), "backups.zip")
+	writeBackupTestZip(t, path, pkg, nil)
+
+	result, err := svc.ImportZip(context.Background(), path, BackupImportOptions{
+		Sections: map[string]bool{backupSectionUsers: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 0, result.Imported.Users)
+	assert.False(t, IsUserRestoreInProgress())
+	assert.Equal(t, int64(2), countServiceDocs(t, env, "users", bson.M{}))
+}
+
+func TestBackupUserRestoreFailureKeepsLiveUsers(t *testing.T) {
+	env, svc := newBackupTestService(t)
+	seedBackupTestData(t, env)
+	seedServiceDoc(t, env, "users", BackupUser{
+		ID:           primitive.NewObjectID(),
+		Username:     "extra",
+		PasswordHash: "extra-hash",
+		Roles:        []string{"cashier"},
+	})
+
+	archivedID := primitive.NewObjectID()
+	pkg := &BackupPackage{
+		Format:  BackupFormat,
+		Version: BackupVersion,
+		Users: []BackupUser{{
+			ID:           archivedID,
+			Username:     "restored",
+			PasswordHash: "restored-hash",
+			Roles:        []string{"cashier"},
+		}},
+	}
+	path := filepath.Join(t.TempDir(), "backups.zip")
+	writeBackupTestZip(t, path, pkg, nil)
+
+	testHookDuringUserRestore = func() error {
+		assert.True(t, IsUserRestoreInProgress())
+		assert.Equal(t, int64(3), countServiceDocs(t, env, "users", bson.M{}))
+		return errors.New("injected restore failure")
+	}
+	t.Cleanup(func() { testHookDuringUserRestore = nil })
+
+	_, err := svc.ImportZip(context.Background(), path, BackupImportOptions{
+		Sections: map[string]bool{backupSectionUsers: true},
+	})
+	require.Error(t, err)
+	assert.False(t, IsUserRestoreInProgress())
+	assert.Equal(t, int64(3), countServiceDocs(t, env, "users", bson.M{}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "users", bson.M{"username": "admin"}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "users", bson.M{"username": "extra"}))
+}
+
+func TestBackupUserRestoreReplacesStaleUsers(t *testing.T) {
+	env, svc := newBackupTestService(t)
+	seedBackupTestData(t, env)
+
+	archivedID := primitive.NewObjectID()
+	pkg := &BackupPackage{
+		Format:  BackupFormat,
+		Version: BackupVersion,
+		Users: []BackupUser{{
+			ID:           archivedID,
+			Username:     "restored",
+			PasswordHash: "restored-hash",
+			Roles:        []string{"cashier"},
+		}},
+	}
+	path := filepath.Join(t.TempDir(), "backups.zip")
+	writeBackupTestZip(t, path, pkg, nil)
+
+	testHookDuringUserRestore = func() error {
+		assert.True(t, IsUserRestoreInProgress())
+		assert.Equal(t, int64(2), countServiceDocs(t, env, "users", bson.M{}))
+		return nil
+	}
+	t.Cleanup(func() { testHookDuringUserRestore = nil })
+
+	result, err := svc.ImportZip(context.Background(), path, BackupImportOptions{
+		Sections: map[string]bool{backupSectionUsers: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Imported.Users)
+	assert.False(t, IsUserRestoreInProgress())
+	assert.Equal(t, int64(2), countServiceDocs(t, env, "users", bson.M{}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "users", bson.M{"username": "restored"}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "users", bson.M{"username": "admin"}))
+}
+
+func TestBackupUserRestoreSkipsSuperusersAndPreservesLiveSuperuser(t *testing.T) {
+	env, svc := newBackupTestService(t)
+	seedBackupTestData(t, env)
+	seedServiceDoc(t, env, "users", BackupUser{
+		ID:           primitive.NewObjectID(),
+		Username:     "old-cashier",
+		PasswordHash: "old-hash",
+		Roles:        []string{"cashier"},
+	})
+
+	archivedCashierID := primitive.NewObjectID()
+	archivedRootID := primitive.NewObjectID()
+	pkg := &BackupPackage{
+		Format:  BackupFormat,
+		Version: BackupVersion,
+		Users: []BackupUser{
+			{
+				ID:           archivedRootID,
+				Username:     "root",
+				PasswordHash: "root-hash",
+				Roles:        []string{"superuser"},
+			},
+			{
+				ID:           backupTestUserID,
+				Username:     "admin",
+				PasswordHash: "overwritten-admin-hash",
+				Roles:        []string{"cashier"},
+			},
+			{
+				ID:           archivedCashierID,
+				Username:     "new-cashier",
+				PasswordHash: "new-hash",
+				Roles:        []string{"cashier"},
+			},
+		},
+	}
+	path := filepath.Join(t.TempDir(), "backups.zip")
+	writeBackupTestZip(t, path, pkg, nil)
+
+	result, err := svc.ImportZip(context.Background(), path, BackupImportOptions{
+		Sections: map[string]bool{backupSectionUsers: true},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Imported.Users)
+	assert.Equal(t, int64(2), countServiceDocs(t, env, "users", bson.M{}))
+	assert.Equal(t, int64(0), countServiceDocs(t, env, "users", bson.M{"username": "root"}))
+	assert.Equal(t, int64(0), countServiceDocs(t, env, "users", bson.M{"username": "old-cashier"}))
+	assert.Equal(t, int64(1), countServiceDocs(t, env, "users", bson.M{"username": "new-cashier"}))
+
+	var liveAdmin BackupUser
+	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("users").
+		FindOne(context.Background(), bson.M{"username": "admin"}).Decode(&liveAdmin))
+	assert.Equal(t, backupTestUserID, liveAdmin.ID)
+	assert.Equal(t, "hashed-password", liveAdmin.PasswordHash)
+	assert.Equal(t, []string{"superuser"}, liveAdmin.Roles)
+}
+
 func TestBackupImportMissingNewSections(t *testing.T) {
 	pkg := &BackupPackage{
 		Format:  BackupFormat,
@@ -353,6 +546,12 @@ func TestBackupImportMissingNewSections(t *testing.T) {
 		})
 	}
 
+	validSettings := models.Settings{
+		Orders: models.OrderSettings{
+			Queues: []models.OrderQueueSettings{{Prefix: "A", Next: 1}},
+		},
+	}
+
 	err := validateBackupImportSelection(BackupImportOptions{
 		Sections: map[string]bool{
 			backupSectionSettings:  true,
@@ -362,11 +561,34 @@ func TestBackupImportMissingNewSections(t *testing.T) {
 	}, &BackupPackage{
 		Format:    BackupFormat,
 		Version:   BackupVersion,
-		Settings:  []models.Settings{},
+		Settings:  []models.Settings{validSettings},
 		Users:     []BackupUser{},
 		Customers: []models.Customer{},
 	})
 	require.NoError(t, err)
+
+	invalidSettings := []struct {
+		name     string
+		settings []models.Settings
+	}{
+		{"empty settings", []models.Settings{}},
+		{"multiple settings", []models.Settings{validSettings, validSettings}},
+		{"settings without queues", []models.Settings{{Orders: models.OrderSettings{Queues: []models.OrderQueueSettings{}}}}},
+		{"queue without prefix", []models.Settings{{Orders: models.OrderSettings{Queues: []models.OrderQueueSettings{{Prefix: " ", Next: 1}}}}}},
+	}
+	for _, tt := range invalidSettings {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateBackupImportSelection(BackupImportOptions{
+				Sections: map[string]bool{backupSectionSettings: true},
+			}, &BackupPackage{
+				Format:   BackupFormat,
+				Version:  BackupVersion,
+				Settings: tt.settings,
+			})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, ErrInvalidBackup))
+		})
+	}
 }
 
 func TestBackupImportWithoutStockOrImages(t *testing.T) {
