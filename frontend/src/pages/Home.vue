@@ -30,16 +30,27 @@
             </template>
 
             <template #end>
-                <Button  severity="secondary" size="large"  text rounded aria-label="Current" @click.stop="paylater_toggle">
-                    <span class="p-button-icon pi pi-hourglass"></span>
-                    <Badge :value="inProgressOrders.length" class="p-badge-warn"  />
-                </Button>
-                <OverlayPanel ref="current_orders_op" class="w-8 xl:w-3" style="max-height:60vh;overflow-y: auto;">
-                    <h4 class="m-2" style="color:#c2c2c2">{{t('current_orders')}}</h4>
-                    <MainSearchResultView class="mt-2" @view-order-pressed="order_to_show = result; order_details_dialog=true" v-for="(result,index) in inProgressOrders" :key="index" :order="result" />
-                </OverlayPanel>
-                <Button outlined :icon="`pi pi-${store.getColorMode == 'light' ? 'sun' : 'moon'}`" @click="toggleDarkMode()" />
-                <Button icon="pi pi-bars" severity="secondary" size="large" text rounded aria-label="drawer" @click="drawer_visible=true" />
+                <div class="flex gap-0">
+                    <Button  severity="secondary" size="large"  text rounded aria-label="Current" @click.stop="paylater_toggle">
+                        <span class="p-button-icon pi pi-hourglass"></span>
+                        <span class="p-button-icon pi pi-money-bill"></span>
+                        <Badge :value="inProgressOrders.length" class="p-badge-warn"  />
+                    </Button>
+                    <OverlayPanel ref="current_orders_op" class="w-8 xl:w-3" style="max-height:60vh;overflow-y: auto;">
+                        <h4 class="m-2" style="color:#c2c2c2">{{t('current_orders')}}</h4>
+                        <MainSearchResultView class="mt-2" @view-order-pressed="order_to_show = result; order_details_dialog=true" v-for="(result,index) in inProgressOrders" :key="index" :order="result" />
+                    </OverlayPanel>
+                    <Button severity="secondary" size="large" text rounded aria-label="Drafts" @click.stop="stashed_toggle">
+                        <span class="p-button-icon pi pi-bookmark"></span>
+                        <Badge :value="stashedOrders.length" class="p-badge-success" />
+                    </Button>
+                    <OverlayPanel ref="stashed_orders_op" class="w-5 lg:w-3" style="max-height:60vh;overflow-y: auto;">
+                        <h4 class="m-2" style="color:#c2c2c2">{{ t('stashed_orders') }}</h4>
+                        <StashedOrder :order="order" v-for="(order,index) in stashedOrders" :key="index" @back_to_checkout="BackStashedOrderToCheckout(index)" />
+                    </OverlayPanel>
+                    <Button outlined :icon="`pi pi-${store.getColorMode == 'light' ? 'sun' : 'moon'}`" @click="toggleDarkMode()" />
+                    <Button icon="pi pi-bars" severity="secondary" size="large" text rounded aria-label="drawer" @click="drawer_visible=true" />
+                </div>
             </template>
         </Toolbar>
         <div class="grid m-0 p-0" style="height:calc(94vh - 1.5rem);flex-shrink: 0;">
@@ -445,19 +456,6 @@
                                     <InputText v-model="chat_text" :placeholder="t('write_message')+'..'" @keyup.enter="SendChatMessage(chat_text)" />
                                     <Button icon="pi pi-send" severity="info" @click="SendChatMessage(chat_text)" />
                                 </InputGroup>
-                            </OverlayPanel>
-                        </li>
-                        <li @click.stop="stashed_toggle">
-                            <a v-ripple class="flex justify-content-center align-items-center cursor-pointer px-4 py-3 rounded text-surface-700 hover:bg-surface-100 dark:text-surface-0 dark:hover:bg-surface-800 duration-150 transition-colors p-ripple">
-                                <i class="pi pi-bookmark mr-2"></i>
-                                <span class="font-medium">Drafts</span>
-                                <span class="inline-flex items-center justify-center ml-auto text-primary-contrast rounded-full" style="min-width: 1.5rem; height: 1.5rem">
-                                    <Badge :value="stashedOrders.length" class="p-badge-success"  />
-                                </span>
-                            </a>
-                            <OverlayPanel ref="stashed_orders_op" class="w-5 lg:w-3" style="max-height:60vh;overflow-y: auto;">
-                                <h4 class="m-2" style="color:#c2c2c2">{{ t('stashed_orders') }}</h4>
-                                <StashedOrder :order="order" v-for="(order,index) in stashedOrders" :key="index" @back_to_checkout="BackStashedOrderToCheckout(index)" />
                             </OverlayPanel>
                         </li>
                     </ul>
