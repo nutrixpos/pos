@@ -29,14 +29,6 @@ type IConfig interface {
 	GetConfig() (config Config)
 }
 
-// ZitadelConfig holds the configuration for Zitadel
-type ZitadelConfig struct {
-	Domain  string `mapstructure:"domain" yaml:"domain"`
-	Port    int    `mapstructure:"port" yaml:"port"`
-	KeyPath string `mapstructure:"key_path" yaml:"key_path"`
-	Enabled bool   `mapstructure:"enabled" yaml:"enabled"`
-}
-
 // AuthConfig holds the configuration for internal authentication
 type AuthConfig struct {
 	JWTSecret    string `mapstructure:"jwt_secret" yaml:"jwt_secret"`
@@ -55,7 +47,6 @@ type PrintingConfig struct {
 type Config struct {
 	Databases     []Database     `mapstructure:"databases" yaml:"databases"`
 	Auth          AuthConfig     `mapstructure:"auth" yaml:"auth"`
-	Zitadel       ZitadelConfig  `mapstructure:"zitadel" yaml:"zitadel"`
 	Env           string         `mapstructure:"env" yaml:"env"`
 	TimeZone      string         `mapstructure:"timezone" yaml:"timezone"`
 	UploadsPath   string         `mapstructure:"uploads_path" yaml:"uploads_path"`

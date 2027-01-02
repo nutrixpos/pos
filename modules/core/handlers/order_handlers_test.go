@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
-	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,14 +292,4 @@ func TestSubmitOrderHandler_AutoStartFinish(t *testing.T) {
 	var created models.Order
 	decodeData(t, rec, &created)
 	assert.Equal(t, "finished", findOrderDoc(t, env, created.Id).State)
-}
-
-func TestUserIDFromContext(t *testing.T) {
-	req := newRequestWithBody(http.MethodGet, "/", nil)
-	assert.Equal(t, "0", userIDFromContext(config.Config{}, req))
-
-	authReq := withUser(req, "user-42")
-	cfg := config.Config{}
-	cfg.Auth.Enabled = true
-	assert.Equal(t, "user-42", userIDFromContext(cfg, authReq))
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nutrixpos/pos/common"
+	authmw "github.com/nutrixpos/pos/modules/auth/middlewares"
+	authmodels "github.com/nutrixpos/pos/modules/auth/models"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -27,6 +29,10 @@ type DummySeedOptions struct {
 	Categories int
 	// Materials is the number of dummy inventory materials to create.
 	Materials int
+	// Users is the number of dummy users to create.
+	Users int
+	// Customers is the number of dummy customers to create.
+	Customers int
 	// RNGSeed seeds the deterministic generator so repeated runs are identical.
 	RNGSeed int64
 }
@@ -41,6 +47,12 @@ func (opts DummySeedOptions) withDefaults() DummySeedOptions {
 	if opts.Materials == 0 {
 		opts.Materials = 50
 	}
+	if opts.Users == 0 {
+		opts.Users = 2
+	}
+	if opts.Customers == 0 {
+		opts.Customers = 20
+	}
 	return opts
 }
 
@@ -49,6 +61,8 @@ type DummySeedResult struct {
 	Materials  int
 	Categories int
 	Products   int
+	Users      int
+	Customers  int
 }
 
 // SeedDummyData inserts dummy inventory, products and categories. It refuses to
@@ -59,8 +73,8 @@ func (s *Seeder) SeedDummyData(opts DummySeedOptions) (DummySeedResult, error) {
 	var result DummySeedResult
 
 	opts = opts.withDefaults()
-	if opts.Products < 1 || opts.Categories < 1 || opts.Materials < 1 {
-		return result, fmt.Errorf("dummy seed requires positive products, categories and materials counts")
+	if opts.Products < 1 || opts.Categories < 1 || opts.Materials < 1 || opts.Users < 1 || opts.Customers < 1 {
+		return result, fmt.Errorf("dummy seed requires positive products, categories, materials, users and customers counts")
 	}
 	if len(s.Config.Databases) == 0 {
 		return result, fmt.Errorf("no database configured: add a database entry to config.yaml first")
@@ -76,8 +90,8 @@ func (s *Seeder) SeedDummyData(opts DummySeedOptions) (DummySeedResult, error) {
 
 	db := client.Database(s.Config.Databases[0].Database)
 
-	nonEmpty := make([]string, 0, 3)
-	for _, collection := range []string{"materials", "categories", "recipes"} {
+	nonEmpty := make([]string, 0, 5)
+	for _, collection := range []string{"materials", "categories", "recipes", "users", "customers"} {
 		count, err := db.Collection(collection).CountDocuments(ctx, bson.M{})
 		if err != nil {
 			return result, fmt.Errorf("counting %s: %w", collection, err)
@@ -117,9 +131,24 @@ func (s *Seeder) SeedDummyData(opts DummySeedOptions) (DummySeedResult, error) {
 	}
 	result.Categories = len(categories)
 
+	users, err := buildDummyUsers(opts.Users)
+	if err != nil {
+		return result, err
+	}
+	if err := insertDummyDocs(ctx, db.Collection("users"), users); err != nil {
+		return result, fmt.Errorf("inserting users: %w", err)
+	}
+	result.Users = len(users)
+
+	customers := buildDummyCustomers(opts.Customers, rng)
+	if err := insertDummyDocs(ctx, db.Collection("customers"), customers); err != nil {
+		return result, fmt.Errorf("inserting customers: %w", err)
+	}
+	result.Customers = len(customers)
+
 	s.Logger.Info(fmt.Sprintf(
-		"dummy seed complete: %d materials, %d categories, %d products",
-		result.Materials, result.Categories, result.Products,
+		"dummy seed complete: %d materials, %d categories, %d products, %d users, %d customers",
+		result.Materials, result.Categories, result.Products, result.Users, result.Customers,
 	))
 
 	return result, nil
@@ -234,4 +263,73 @@ func insertDummyDocs[T any](ctx context.Context, collection *mongo.Collection, d
 	}
 
 	return nil
+}
+
+func buildDummyUsers(count int) ([]authmodels.User, error) {
+	adminHash, err := authmw.HashPassword("admin123")
+	if err != nil {
+		return nil, fmt.Errorf("hashing admin password: %w", err)
+	}
+
+	cashierHash, err := authmw.HashPassword("cashier123")
+	if err != nil {
+		return nil, fmt.Errorf("hashing cashier password: %w", err)
+	}
+
+	demoHash, err := authmw.HashPassword("demo1234")
+	if err != nil {
+		return nil, fmt.Errorf("hashing demo password: %w", err)
+	}
+
+	now := time.Now()
+	users := make([]authmodels.User, 0, count)
+
+	if count >= 1 {
+		users = append(users, authmodels.User{
+			Username:     "admin",
+			Email:        "admin@example.com",
+			PasswordHash: adminHash,
+			Roles:        []string{"superuser"},
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+	}
+	if count >= 2 {
+		users = append(users, authmodels.User{
+			Username:     "cashier",
+			Email:        "cashier@example.com",
+			PasswordHash: cashierHash,
+			Roles:        []string{"cashier"},
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+	}
+	for i := 3; i <= count; i++ {
+		username := fmt.Sprintf("user%03d", i)
+		users = append(users, authmodels.User{
+			Username:     username,
+			Email:        username + "@example.com",
+			PasswordHash: demoHash,
+			Roles:        []string{"cashier"},
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+	}
+
+	return users, nil
+}
+
+func buildDummyCustomers(count int, rng *rand.Rand) []models.Customer {
+	customers := make([]models.Customer, 0, count)
+
+	for i := 0; i < count; i++ {
+		customers = append(customers, models.Customer{
+			Id:      primitive.NewObjectID().Hex(),
+			Name:    fmt.Sprintf("Demo Customer %03d", i+1),
+			Phone:   fmt.Sprintf("+1-%03d-%04d", 200+rng.Intn(800), rng.Intn(10000)),
+			Address: fmt.Sprintf("%d Demo Street, Demo City", 100+i),
+		})
+	}
+
+	return customers
 }

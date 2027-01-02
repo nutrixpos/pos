@@ -76,9 +76,6 @@ func (vc *ViperConfig) GetConfig() (Config, error) {
 		Tables:   tables,
 	}
 
-	zitadel_domain := vc.v.GetString("zitadel.domain")
-	zitadel_port := vc.v.GetInt("zitadel.port")
-
 	// Unmarshal the config into the config struct.
 	var config Config
 	if err := vc.v.Unmarshal(&config); err != nil {
@@ -87,8 +84,6 @@ func (vc *ViperConfig) GetConfig() (Config, error) {
 	}
 
 	config.Databases = databases
-	config.Zitadel.Domain = zitadel_domain
-	config.Zitadel.Port = zitadel_port
 
 	// Read this explicitly so PRINTING_NO_SANDBOX is honored even when the
 	// YAML file omits it.

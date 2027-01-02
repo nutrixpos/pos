@@ -43,9 +43,16 @@ func (hs *HubSyncModule) OnEnd() func() {
 
 func (c *HubSyncModule) RegisterHttpHandlers(router *mux.Router, prefix string) {
 
-	auth_svc := auth_mw.NewZitadelAuth(c.Config)
+	var auth_svc auth_mw.IAuthService
 
-	c.Logger.Info("Successfully conntected to Zitadel")
+	if c.Config.Auth.Enabled {
+		jwtUtil := auth_mw.NewJWTUtil(c.Config.Auth.JWTSecret, c.Config.Auth.JWTExpireHrs)
+		auth_svc = auth_mw.NewInternalAuth(c.Config, jwtUtil)
+		c.Logger.Info("Using internal JWT authentication")
+	} else {
+		auth_svc = auth_mw.NewNoAuth(c.Config)
+		c.Logger.Info("Authentication disabled")
+	}
 
 	router.Handle(prefix+"/api/settings", middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.PatchSettings(c.Config, c.Logger), "superuser"))).Methods("PATCH", "OPTIONS")
 	router.Handle(prefix+"/api/settings", middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.GetSettings(c.Config, c.Logger), "superuser"))).Methods("GET", "OPTIONS")

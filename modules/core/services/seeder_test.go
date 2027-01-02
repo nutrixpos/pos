@@ -7,6 +7,7 @@ import (
 	"github.com/nutrixpos/pos/common/userio"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 type fakePrompter struct{ confirm bool }
@@ -74,4 +75,72 @@ func TestSeeder_Seeds(t *testing.T) {
 	require.NoError(t, svc.SeedProducts())
 	require.NoError(t, svc.SeedCategories())
 	require.NoError(t, svc.SeedMaterials(false))
+}
+
+func TestSeeder_SeedUsers(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := Seeder{Logger: env.Logger, Config: env.Config, Prompter: fakePrompter{confirm: true}}
+
+	require.NoError(t, svc.SeedUsers())
+
+	ctx := context.Background()
+	db := env.Client.Database(env.Config.Databases[0].Database)
+	count, err := db.Collection("users").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+
+	// A second run with IsNewOnly skips existing users.
+	svc.IsNewOnly = true
+	require.NoError(t, svc.SeedUsers())
+	count, err = db.Collection("users").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+
+	// Running again with confirm=true exercises the "already exists" path.
+	svc.IsNewOnly = false
+	require.NoError(t, svc.SeedUsers())
+	count, err = db.Collection("users").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), count)
+
+	// A declined prompt leaves the data untouched.
+	svc.Prompter = fakePrompter{confirm: false}
+	require.NoError(t, svc.SeedUsers())
+	count, err = db.Collection("users").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), count)
+}
+
+func TestSeeder_SeedCustomers(t *testing.T) {
+	env := newServiceEnv(t)
+	svc := Seeder{Logger: env.Logger, Config: env.Config, Prompter: fakePrompter{confirm: true}}
+
+	require.NoError(t, svc.SeedCustomers())
+
+	ctx := context.Background()
+	db := env.Client.Database(env.Config.Databases[0].Database)
+	count, err := db.Collection("customers").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+
+	// A second run with IsNewOnly skips existing customers.
+	svc.IsNewOnly = true
+	require.NoError(t, svc.SeedCustomers())
+	count, err = db.Collection("customers").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), count)
+
+	// Running again with confirm=true exercises the "already exists" path.
+	svc.IsNewOnly = false
+	require.NoError(t, svc.SeedCustomers())
+	count, err = db.Collection("customers").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), count)
+
+	// A declined prompt leaves the data untouched.
+	svc.Prompter = fakePrompter{confirm: false}
+	require.NoError(t, svc.SeedCustomers())
+	count, err = db.Collection("customers").CountDocuments(ctx, bson.M{})
+	require.NoError(t, err)
+	require.Equal(t, int64(4), count)
 }

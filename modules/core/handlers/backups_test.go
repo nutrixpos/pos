@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +14,9 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/internal/testutil"
+	"github.com/nutrixpos/pos/modules/auth/middlewares"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/nutrixpos/pos/modules/core/services"
 	"github.com/stretchr/testify/assert"
@@ -216,4 +221,130 @@ func TestBackupHandlerErrorPaths(t *testing.T) {
 	var material models.Material
 	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("materials").
 		FindOne(context.Background(), map[string]interface{}{"id": "mat-keep"}).Decode(&material))
+}
+
+func withRoles(req *http.Request, roles ...string) *http.Request {
+	ctx := context.WithValue(req.Context(), middlewares.AuthContextKey, &middlewares.Claims{Roles: roles})
+	return req.WithContext(ctx)
+}
+
+func readBackupPackageFromZIP(t *testing.T, data []byte) services.BackupPackage {
+	t.Helper()
+
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+
+	for _, file := range reader.File {
+		if file.Name != "backup.json" {
+			continue
+		}
+		rc, err := file.Open()
+		require.NoError(t, err)
+		defer func() { _ = rc.Close() }()
+
+		raw, err := io.ReadAll(rc)
+		require.NoError(t, err)
+
+		var pkg services.BackupPackage
+		require.NoError(t, json.Unmarshal(raw, &pkg))
+		return pkg
+	}
+
+	t.Fatal("backup.json not found in archive")
+	return services.BackupPackage{}
+}
+
+func TestBackupExportHandler_OmitsUsersForNonSuperuser(t *testing.T) {
+	env := newHandlerEnv(t)
+	env.Config.UploadsPath = t.TempDir()
+	env.Config.BackupsPath = t.TempDir()
+	env.Config.Auth.Enabled = true
+
+	seed(t, env, "materials", models.Material{Id: "mat-1", Name: "Flour"})
+	seed(t, env, "users", services.BackupUser{
+		ID:           primitive.NewObjectID(),
+		Username:     "admin",
+		PasswordHash: "hash",
+		Roles:        []string{"superuser"},
+	})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/backups/export", ExportBackup(env.Config, env.Logger)).Methods(http.MethodGet)
+
+	adminReq := withRoles(httptest.NewRequest(http.MethodGet, "/api/backups/export", nil), "admin")
+	adminRec := serve(t, router, adminReq)
+	require.Equal(t, http.StatusOK, adminRec.Code)
+	adminPkg := readBackupPackageFromZIP(t, adminRec.Body.Bytes())
+	assert.Empty(t, adminPkg.Users)
+	assert.Len(t, adminPkg.Materials, 1)
+
+	superReq := withRoles(httptest.NewRequest(http.MethodGet, "/api/backups/export", nil), "superuser")
+	superRec := serve(t, router, superReq)
+	require.Equal(t, http.StatusOK, superRec.Code)
+	superPkg := readBackupPackageFromZIP(t, superRec.Body.Bytes())
+	require.Len(t, superPkg.Users, 1)
+	assert.Equal(t, "admin", superPkg.Users[0].Username)
+}
+
+func TestBackupImportHandler_RejectsUsersForNonSuperuser(t *testing.T) {
+	env := newHandlerEnv(t)
+	env.Config.UploadsPath = t.TempDir()
+	env.Config.BackupsPath = t.TempDir()
+	env.Config.Auth.Enabled = true
+
+	seedBackupHandlerData(t, env, env.Config.UploadsPath)
+	zipWithUsers := buildBackupHandlerZip(t, env)
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/backups/import/preview", PreviewBackupImport(env.Config, env.Logger)).Methods(http.MethodPost)
+	router.HandleFunc("/api/backups/import", ImportBackup(env.Config, env.Logger)).Methods(http.MethodPost)
+
+	req := withRoles(multipartBackupRequest(t, "/api/backups/import", zipWithUsers, map[string]string{
+		"sections": "customers",
+	}), "admin")
+	rec := serve(t, router, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "superuser")
+
+	req = withRoles(multipartBackupRequest(t, "/api/backups/import", zipWithUsers, map[string]string{
+		"sections": "users",
+	}), "admin")
+	rec = serve(t, router, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// A superuser may restore the users section.
+	req = withRoles(multipartBackupRequest(t, "/api/backups/import", zipWithUsers, map[string]string{
+		"sections": "customers",
+	}), "superuser")
+	rec = serve(t, router, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// Build an archive without user records; non-superuser admins may import it.
+	svc := services.BackupService{Logger: env.Logger, Config: env.Config}
+	pkg, err := svc.BuildExport(context.Background())
+	require.NoError(t, err)
+	pkg.Users = []services.BackupUser{}
+	zipWithoutUsers := filepath.Join(t.TempDir(), "no-users.zip")
+	require.NoError(t, svc.WriteBackupZIP(context.Background(), &pkg, zipWithoutUsers))
+
+	req = withRoles(multipartBackupRequest(t, "/api/backups/import", zipWithoutUsers, map[string]string{
+		"sections": "materials",
+	}), "admin")
+	rec = serve(t, router, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	rec = serve(t, router, withRoles(multipartBackupRequest(t, "/api/backups/import", zipWithoutUsers, map[string]string{
+		"sections": "users",
+	}), "admin"))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestIsSuperuserRequest(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+	assert.True(t, isSuperuserRequest(config.Config{}, req))
+
+	authConfig := config.Config{Auth: config.AuthConfig{Enabled: true}}
+	assert.False(t, isSuperuserRequest(authConfig, req))
+	assert.False(t, isSuperuserRequest(authConfig, withRoles(httptest.NewRequest(http.MethodGet, "/", nil), "admin")))
+	assert.True(t, isSuperuserRequest(authConfig, withRoles(httptest.NewRequest(http.MethodGet, "/", nil), "superuser")))
 }

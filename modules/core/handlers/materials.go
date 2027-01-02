@@ -18,10 +18,9 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/common/logger"
-	"github.com/nutrixpos/pos/modules/auth/middlewares"
+	"github.com/nutrixpos/pos/modules/auth"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/nutrixpos/pos/modules/core/services"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 )
 
 func GetMaterialEntries(config config.Config, logger logger.ILogger) http.HandlerFunc {
@@ -228,10 +227,7 @@ func GetMaterials(config config.Config, logger logger.ILogger) http.HandlerFunc 
 func AddMaterial(config config.Config, logger logger.ILogger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 
-		user_id := "0"
-		if config.Zitadel.Enabled {
-			user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-		}
+		user_id := auth.UserIDFromContext(config, r)
 
 		request := struct {
 			Data models.Material `json:"data"`

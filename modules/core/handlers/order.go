@@ -26,11 +26,10 @@ import (
 	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/common/customerrors"
 	"github.com/nutrixpos/pos/common/logger"
-	"github.com/nutrixpos/pos/modules/auth/middlewares"
+	"github.com/nutrixpos/pos/modules/auth"
 	"github.com/nutrixpos/pos/modules/core/dto"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/nutrixpos/pos/modules/core/services"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 )
 
 // sendPrintFailureNotification publishes a websocket notification so the UI can
@@ -201,10 +200,7 @@ func WasteOrderItem(config config.Config, logger logger.ILogger, settings models
 			Settings: settings,
 		}
 
-		user_id := "0"
-		if config.Zitadel.Enabled {
-			user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-		}
+		user_id := auth.UserIDFromContext(config, r)
 
 		err = order_svc.WasteOrderItem(request.Data.OrderItem, order_id_param, quantity, reason, request.Data.Other, user_id)
 		if err != nil {
@@ -252,10 +248,7 @@ func RefundOrderItem(config config.Config, logger logger.ILogger, settings model
 			Settings: settings,
 		}
 
-		user_id := "0"
-		if config.Zitadel.Enabled {
-			user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-		}
+		user_id := auth.UserIDFromContext(config, r)
 
 		err = order_svc.RefundItem(request.Data, user_id)
 
@@ -538,10 +531,7 @@ func CancelOrder(config config.Config, logger logger.ILogger) http.HandlerFunc {
 func FinishOrder(config config.Config, logger logger.ILogger, settings models.Settings) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 
-		user_id := "0"
-		if config.Zitadel.Enabled {
-			user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-		}
+		user_id := auth.UserIDFromContext(config, r)
 
 		params := mux.Vars(r)
 		id_param := params["id"]
@@ -641,10 +631,7 @@ func SubmitOrder(config config.Config, logger logger.ILogger, settings models.Se
 
 		if request.Data.IsAutoStart || request.Data.IsAutoFinish {
 
-			user_id := "0"
-			if config.Zitadel.Enabled {
-				user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-			}
+			user_id := auth.UserIDFromContext(config, r)
 
 			err = orderService.StartOrder(order.Id, request.Data.Items, user_id)
 			if err != nil {
@@ -910,10 +897,7 @@ func StartOrder(config config.Config, logger logger.ILogger, settings models.Set
 			Settings: settings,
 		}
 
-		user_id := "0"
-		if config.Zitadel.Enabled {
-			user_id = r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-		}
+		user_id := auth.UserIDFromContext(config, r)
 
 		err = orderService.StartOrder(id_param, request_body.Data, user_id)
 		if err != nil {
