@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newDummyCmd returns the `seed dummy` command, which fills an empty database
+// newDummyCmd returns the `seed dummy` command, which fills empty collections
 // with generated inventory, products, categories, users and customers for development/demo use.
 func (sp *SeedProcess) newDummyCmd() *cobra.Command {
 	opts := services.DummySeedOptions{
@@ -22,12 +22,11 @@ func (sp *SeedProcess) newDummyCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "dummy",
-		Short: "Seed an empty database with dummy inventory, products, categories, users and customers.",
-		Long: `Seed an empty database with generated inventory, products, categories, users and customers.
+		Short: "Seed empty collections with dummy inventory, products, categories, users and customers.",
+		Long: `Seed empty collections with generated inventory, products, categories, users and customers.
 
-The command refuses to run when the materials, categories, recipes, users or
-customers collections already contain documents, so generated data is never
-mixed with real data.
+Each collection is handled independently: collections that already contain
+documents are left untouched, while empty collections are seeded.
 
 Seeded accounts: admin / admin123 (superuser), cashier / cashier123 (cashier).
 Additional generated users (user003...) use password demo1234.`,

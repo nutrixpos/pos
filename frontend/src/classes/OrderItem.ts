@@ -406,6 +406,13 @@ export class OrderItem {
         }
     }
 
+    SetQuantity(quantity: number){
+        this.quantity = quantity
+        this.price = this.quantity * this.product.price
+        this.ValidateAllMaterials()
+        this.ValidateItem()
+    }
+
     ValidateItem(){
         let valid = true
 

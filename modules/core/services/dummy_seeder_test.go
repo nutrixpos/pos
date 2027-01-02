@@ -95,12 +95,12 @@ func TestSeeder_SeedDummyData(t *testing.T) {
 	assert.True(t, authmw.CheckPassword("demo1234", generated.PasswordHash))
 }
 
-func TestSeeder_SeedDummyData_RefusesExistingData(t *testing.T) {
+func TestSeeder_SeedDummyData_SkipsExistingMaterials(t *testing.T) {
 	env := newServiceEnv(t)
 	seedServiceDoc(t, env, "materials", models.Material{Id: "existing", Name: "Existing"})
 
 	svc := Seeder{Logger: env.Logger, Config: env.Config}
-	_, err := svc.SeedDummyData(DummySeedOptions{
+	result, err := svc.SeedDummyData(DummySeedOptions{
 		Products:   5,
 		Categories: 1,
 		Materials:  2,
@@ -108,8 +108,12 @@ func TestSeeder_SeedDummyData_RefusesExistingData(t *testing.T) {
 		Customers:  3,
 		RNGSeed:    1,
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "materials")
+	require.NoError(t, err)
+	assert.Zero(t, result.Materials)
+	assert.Equal(t, 5, result.Products)
+	assert.Equal(t, 1, result.Categories)
+	assert.Equal(t, 2, result.Users)
+	assert.Equal(t, 3, result.Customers)
 
 	db := env.Client.Database(env.Config.Databases[0].Database)
 	ctx := context.Background()
@@ -118,14 +122,25 @@ func TestSeeder_SeedDummyData_RefusesExistingData(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count, "existing material must be untouched")
 
-	for _, collection := range []string{"recipes", "categories", "users", "customers"} {
+	// Products reference the existing material without modifying the collection.
+	var product models.Product
+	require.NoError(t, db.Collection("recipes").FindOne(ctx, bson.M{}).Decode(&product))
+	require.NotEmpty(t, product.Materials)
+	assert.Equal(t, "existing", product.Materials[0].Id)
+
+	for collection, want := range map[string]int64{
+		"recipes":    5,
+		"categories": 1,
+		"users":      2,
+		"customers":  3,
+	} {
 		count, err := db.Collection(collection).CountDocuments(ctx, bson.M{})
 		require.NoError(t, err)
-		assert.Zero(t, count, collection)
+		assert.Equal(t, want, count, collection)
 	}
 }
 
-func TestSeeder_SeedDummyData_RefusesExistingUsers(t *testing.T) {
+func TestSeeder_SeedDummyData_SkipsExistingUsersAndCustomers(t *testing.T) {
 	for _, collection := range []string{"users", "customers"} {
 		t.Run(collection, func(t *testing.T) {
 			env := newServiceEnv(t)
@@ -138,7 +153,7 @@ func TestSeeder_SeedDummyData_RefusesExistingUsers(t *testing.T) {
 			seedServiceDoc(t, env, collection, doc)
 
 			svc := Seeder{Logger: env.Logger, Config: env.Config}
-			_, err := svc.SeedDummyData(DummySeedOptions{
+			result, err := svc.SeedDummyData(DummySeedOptions{
 				Products:   5,
 				Categories: 1,
 				Materials:  2,
@@ -146,20 +161,72 @@ func TestSeeder_SeedDummyData_RefusesExistingUsers(t *testing.T) {
 				Customers:  3,
 				RNGSeed:    1,
 			})
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), collection)
+			require.NoError(t, err)
 
 			db := env.Client.Database(env.Config.Databases[0].Database)
 			ctx := context.Background()
+
 			count, err := db.Collection(collection).CountDocuments(ctx, bson.M{})
 			require.NoError(t, err)
-			assert.Equal(t, int64(1), count)
-			for _, other := range []string{"materials", "recipes", "categories"} {
+			assert.Equal(t, int64(1), count, "existing document must be untouched")
+
+			if collection == "users" {
+				assert.Zero(t, result.Users)
+				assert.Equal(t, 3, result.Customers)
+			} else {
+				assert.Equal(t, 2, result.Users)
+				assert.Zero(t, result.Customers)
+			}
+
+			for other, want := range map[string]int{
+				"materials":  2,
+				"recipes":    5,
+				"categories": 1,
+			} {
 				n, err := db.Collection(other).CountDocuments(ctx, bson.M{})
 				require.NoError(t, err)
-				assert.Zero(t, n, other)
+				assert.Equal(t, int64(want), n, other)
 			}
 		})
+	}
+}
+
+func TestSeeder_SeedDummyData_CustomersIndependentOfOtherCollections(t *testing.T) {
+	env := newServiceEnv(t)
+	seedServiceDoc(t, env, "materials", models.Material{Id: "existing-material", Name: "Existing"})
+	seedServiceDoc(t, env, "recipes", models.Product{Id: "existing-product", Name: "Existing"})
+	seedServiceDoc(t, env, "categories", models.Category{Id: "existing-category", Name: "Existing"})
+	seedServiceDoc(t, env, "users", authmodels.User{Username: "existing"})
+
+	svc := Seeder{Logger: env.Logger, Config: env.Config}
+	result, err := svc.SeedDummyData(DummySeedOptions{
+		Products:   5,
+		Categories: 1,
+		Materials:  2,
+		Users:      2,
+		Customers:  4,
+		RNGSeed:    1,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, result.Materials)
+	assert.Zero(t, result.Products)
+	assert.Zero(t, result.Categories)
+	assert.Zero(t, result.Users)
+	assert.Equal(t, 4, result.Customers)
+
+	db := env.Client.Database(env.Config.Databases[0].Database)
+	ctx := context.Background()
+
+	for collection, want := range map[string]int64{
+		"materials":  1,
+		"recipes":    1,
+		"categories": 1,
+		"users":      1,
+		"customers":  4,
+	} {
+		count, err := db.Collection(collection).CountDocuments(ctx, bson.M{})
+		require.NoError(t, err)
+		assert.Equal(t, want, count, collection)
 	}
 }
 

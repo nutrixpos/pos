@@ -91,20 +91,21 @@ func (sp *SeedProcess) Seed(mods map[string]modules.IBaseModule, prompter userio
 	}
 
 	for _, selectedSeedableModule := range selected {
-		if selectedSeedableModule.Selected {
-			sp.Logger.Info(fmt.Sprintf("Seeding: %s", selectedSeedableModule.Title))
-
-			selected_module_seedables := []string{}
-
-			for _, selectedselectedSeedable := range selectedSeedableModule.SubElements {
-				if selectedselectedSeedable.Selected {
-					selected_module_seedables = append(selected_module_seedables, selectedselectedSeedable.Title)
-				}
+		selected_module_seedables := []string{}
+		for _, selectedSeedable := range selectedSeedableModule.SubElements {
+			if selectedSeedable.Selected {
+				selected_module_seedables = append(selected_module_seedables, selectedSeedable.Title)
 			}
+		}
 
-			if err := seedableModules[selectedSeedableModule.Title].Seed(selected_module_seedables, sp.IsNewOnly); err != nil {
-				return err
-			}
+		if !selectedSeedableModule.Selected && len(selected_module_seedables) == 0 {
+			continue
+		}
+
+		sp.Logger.Info(fmt.Sprintf("Seeding: %s", selectedSeedableModule.Title))
+
+		if err := seedableModules[selectedSeedableModule.Title].Seed(selected_module_seedables, sp.IsNewOnly); err != nil {
+			return err
 		}
 	}
 

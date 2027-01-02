@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"strings"
 	"time"
 
 	"github.com/nutrixpos/pos/common"
@@ -65,10 +64,11 @@ type DummySeedResult struct {
 	Customers  int
 }
 
-// SeedDummyData inserts dummy inventory, products and categories. It refuses to
-// run when any of the target collections already contains documents, so it can
-// never mix generated data with real data. Settings are bootstrapped
-// idempotently (only when the settings collection is missing).
+// SeedDummyData inserts dummy inventory, products, categories, users and
+// customers. Each collection is handled independently: collections that already
+// contain documents are left untouched, while empty collections are seeded.
+// Settings are bootstrapped idempotently (only when the settings collection is
+// missing).
 func (s *Seeder) SeedDummyData(opts DummySeedOptions) (DummySeedResult, error) {
 	var result DummySeedResult
 
@@ -90,61 +90,103 @@ func (s *Seeder) SeedDummyData(opts DummySeedOptions) (DummySeedResult, error) {
 
 	db := client.Database(s.Config.Databases[0].Database)
 
-	nonEmpty := make([]string, 0, 5)
-	for _, collection := range []string{"materials", "categories", "recipes", "users", "customers"} {
-		count, err := db.Collection(collection).CountDocuments(ctx, bson.M{})
-		if err != nil {
-			return result, fmt.Errorf("counting %s: %w", collection, err)
-		}
-		if count > 0 {
-			nonEmpty = append(nonEmpty, fmt.Sprintf("%s (%d)", collection, count))
-		}
-	}
-	if len(nonEmpty) > 0 {
-		return result, fmt.Errorf(
-			"refusing to seed dummy data: collections already contain documents: %s; empty them first",
-			strings.Join(nonEmpty, ", "),
-		)
-	}
-
 	if err := s.SeedSettings(); err != nil {
 		return result, err
 	}
 
 	rng := rand.New(rand.NewSource(opts.RNGSeed))
 
-	materials := buildDummyMaterials(opts.Materials, rng)
-	if err := insertDummyDocs(ctx, db.Collection("materials"), materials); err != nil {
-		return result, fmt.Errorf("inserting materials: %w", err)
-	}
-	result.Materials = len(materials)
-
-	products := buildDummyProducts(opts.Products, materials, rng)
-	if err := insertDummyDocs(ctx, db.Collection("recipes"), products); err != nil {
-		return result, fmt.Errorf("inserting products: %w", err)
-	}
-	result.Products = len(products)
-
-	categories := buildDummyCategories(opts.Categories, products)
-	if err := insertDummyDocs(ctx, db.Collection("categories"), categories); err != nil {
-		return result, fmt.Errorf("inserting categories: %w", err)
-	}
-	result.Categories = len(categories)
-
-	users, err := buildDummyUsers(opts.Users)
+	materialsEmpty, err := collectionHasNoDocuments(ctx, db, "materials")
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("counting materials: %w", err)
 	}
-	if err := insertDummyDocs(ctx, db.Collection("users"), users); err != nil {
-		return result, fmt.Errorf("inserting users: %w", err)
-	}
-	result.Users = len(users)
 
-	customers := buildDummyCustomers(opts.Customers, rng)
-	if err := insertDummyDocs(ctx, db.Collection("customers"), customers); err != nil {
-		return result, fmt.Errorf("inserting customers: %w", err)
+	var materials []models.Material
+	if materialsEmpty {
+		materials = buildDummyMaterials(opts.Materials, rng)
+		if err := insertDummyDocs(ctx, db.Collection("materials"), materials); err != nil {
+			return result, fmt.Errorf("inserting materials: %w", err)
+		}
+		result.Materials = len(materials)
+	} else {
+		s.Logger.Info("materials collection already contains documents, skipping materials")
+		if materials, err = loadDummyMaterials(ctx, db); err != nil {
+			return result, fmt.Errorf("loading materials: %w", err)
+		}
 	}
-	result.Customers = len(customers)
+
+	recipesEmpty, err := collectionHasNoDocuments(ctx, db, "recipes")
+	if err != nil {
+		return result, fmt.Errorf("counting recipes: %w", err)
+	}
+
+	var products []models.Product
+	if recipesEmpty {
+		if len(materials) > 0 {
+			products = buildDummyProducts(opts.Products, materials, rng)
+			if err := insertDummyDocs(ctx, db.Collection("recipes"), products); err != nil {
+				return result, fmt.Errorf("inserting products: %w", err)
+			}
+			result.Products = len(products)
+		} else {
+			s.Logger.Info("no materials available, skipping products")
+		}
+	} else {
+		s.Logger.Info("recipes collection already contains documents, skipping products")
+		if products, err = loadDummyProducts(ctx, db); err != nil {
+			return result, fmt.Errorf("loading products: %w", err)
+		}
+	}
+
+	categoriesEmpty, err := collectionHasNoDocuments(ctx, db, "categories")
+	if err != nil {
+		return result, fmt.Errorf("counting categories: %w", err)
+	}
+
+	if categoriesEmpty {
+		if len(products) > 0 {
+			categories := buildDummyCategories(opts.Categories, products)
+			if err := insertDummyDocs(ctx, db.Collection("categories"), categories); err != nil {
+				return result, fmt.Errorf("inserting categories: %w", err)
+			}
+			result.Categories = len(categories)
+		} else {
+			s.Logger.Info("no products available, skipping categories")
+		}
+	} else {
+		s.Logger.Info("categories collection already contains documents, skipping categories")
+	}
+
+	usersEmpty, err := collectionHasNoDocuments(ctx, db, "users")
+	if err != nil {
+		return result, fmt.Errorf("counting users: %w", err)
+	}
+	if usersEmpty {
+		users, err := buildDummyUsers(opts.Users)
+		if err != nil {
+			return result, err
+		}
+		if err := insertDummyDocs(ctx, db.Collection("users"), users); err != nil {
+			return result, fmt.Errorf("inserting users: %w", err)
+		}
+		result.Users = len(users)
+	} else {
+		s.Logger.Info("users collection already contains documents, skipping users")
+	}
+
+	customersEmpty, err := collectionHasNoDocuments(ctx, db, "customers")
+	if err != nil {
+		return result, fmt.Errorf("counting customers: %w", err)
+	}
+	if customersEmpty {
+		customers := buildDummyCustomers(opts.Customers, rng)
+		if err := insertDummyDocs(ctx, db.Collection("customers"), customers); err != nil {
+			return result, fmt.Errorf("inserting customers: %w", err)
+		}
+		result.Customers = len(customers)
+	} else {
+		s.Logger.Info("customers collection already contains documents, skipping customers")
+	}
 
 	s.Logger.Info(fmt.Sprintf(
 		"dummy seed complete: %d materials, %d categories, %d products, %d users, %d customers",
@@ -152,6 +194,42 @@ func (s *Seeder) SeedDummyData(opts DummySeedOptions) (DummySeedResult, error) {
 	))
 
 	return result, nil
+}
+
+func collectionHasNoDocuments(ctx context.Context, db *mongo.Database, collection string) (bool, error) {
+	count, err := db.Collection(collection).CountDocuments(ctx, bson.M{})
+	if err != nil {
+		return false, err
+	}
+	return count == 0, nil
+}
+
+func loadDummyMaterials(ctx context.Context, db *mongo.Database) ([]models.Material, error) {
+	cursor, err := db.Collection("materials").Find(ctx, bson.M{})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+
+	var materials []models.Material
+	if err := cursor.All(ctx, &materials); err != nil {
+		return nil, err
+	}
+	return materials, nil
+}
+
+func loadDummyProducts(ctx context.Context, db *mongo.Database) ([]models.Product, error) {
+	cursor, err := db.Collection("recipes").Find(ctx, bson.M{})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = cursor.Close(ctx) }()
+
+	var products []models.Product
+	if err := cursor.All(ctx, &products); err != nil {
+		return nil, err
+	}
+	return products, nil
 }
 
 func buildDummyMaterials(count int, rng *rand.Rand) []models.Material {
