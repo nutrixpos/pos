@@ -286,6 +286,8 @@ export class OrderItem {
             this.is_consume_from_ready = false
             this.quantity = 1
         }
+
+        this.ValidateItem()
     }
 
 
