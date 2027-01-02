@@ -293,3 +293,29 @@ func TestSubmitOrderHandler_AutoStartFinish(t *testing.T) {
 	decodeData(t, rec, &created)
 	assert.Equal(t, "finished", findOrderDoc(t, env, created.Id).State)
 }
+
+func TestSubmitOrderHandler_StashedDoesNotAutoStartOrFinish(t *testing.T) {
+	env := newHandlerEnv(t)
+	seed(t, env, "recipes", models.Product{Id: "r-stash", Name: "Pizza", Price: 10})
+
+	router := mux.NewRouter()
+	router.HandleFunc("/api/orders/submit", SubmitOrder(env.Config, env.Logger, testHandlerSettings())).Methods(http.MethodPost)
+
+	order := models.Order{
+		State:        "stashed",
+		IsAutoStart:  true,
+		IsAutoFinish: true,
+		Items:        []models.OrderItem{{Product: models.Product{Id: "r-stash"}, Quantity: 1}},
+	}
+	rec := doRequest(t, router, http.MethodPost, "/api/orders/submit",
+		jsonBody(t, map[string]interface{}{"data": order}))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var created models.Order
+	decodeData(t, rec, &created)
+	assert.NotEmpty(t, created.Id)
+
+	saved := findOrderDoc(t, env, created.Id)
+	assert.Equal(t, "stashed", saved.State)
+	assert.True(t, saved.StartedAt.IsZero(), "stashed order must not be started")
+}

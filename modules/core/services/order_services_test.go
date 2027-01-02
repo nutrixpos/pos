@@ -283,3 +283,28 @@ func getOrderTips(t *testing.T, env *testutil.TestEnv, id string) float64 {
 	require.NoError(t, env.Client.Database(env.Config.Databases[0].Database).Collection("orders").FindOne(context.Background(), bson.M{"id": id}).Decode(&o))
 	return o.Tips
 }
+
+func TestOrderService_SubmitOrder_StashedAllowsEmptyPayments(t *testing.T) {
+	env := newServiceEnv(t)
+	recipeSvc := newRecipeService(env)
+	created, err := recipeSvc.InsertNew(models.Product{Name: "Pizza", Price: 10})
+	require.NoError(t, err)
+
+	svc := newOrderSvc(env, "average")
+	stashed, err := svc.SubmitOrder(models.Order{
+		State: "stashed",
+		Items: []models.OrderItem{{Product: models.Product{Id: created.Id}, Quantity: 1}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "stashed", stashed.State)
+
+	saved, err := svc.GetOrder(stashed.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "stashed", saved.State)
+
+	_, err = svc.SubmitOrder(models.Order{
+		Items: []models.OrderItem{{Product: models.Product{Id: created.Id}, Quantity: 1}},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "at least one payment method is required")
+}

@@ -629,7 +629,7 @@ func SubmitOrder(config config.Config, logger logger.ILogger, settings models.Se
 			return
 		}
 
-		if request.Data.IsAutoStart || request.Data.IsAutoFinish {
+		if order.State != "stashed" && (request.Data.IsAutoStart || request.Data.IsAutoFinish) {
 
 			user_id := auth.UserIDFromContext(config, r)
 

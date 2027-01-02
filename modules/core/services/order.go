@@ -928,7 +928,7 @@ func (os *OrderService) SubmitOrder(order models.Order) (models.Order, error) {
 		order.State = "pending"
 	}
 
-	err = os.validatePayments(order.Payments, order.SalePrice+order.Tips, order.IsPayLater)
+	err = os.validatePayments(order.Payments, order.SalePrice+order.Tips, order.IsPayLater || order.State == "stashed")
 	if err != nil {
 		return order, err
 	}
