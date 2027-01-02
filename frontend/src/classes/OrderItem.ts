@@ -243,6 +243,7 @@ export class OrderItem {
 
         this.product = orderItem.product
         this.materials = orderItem.materials
+        this.quantity = orderItem.quantity
 
         this.materials.forEach((material: OrderItemMaterial,index: number) => {
             
@@ -285,6 +286,8 @@ export class OrderItem {
             this.is_consume_from_ready = false
             this.quantity = 1
         }
+
+        this.ValidateItem()
     }
 
 
@@ -405,6 +408,13 @@ export class OrderItem {
         }
     }
 
+    SetQuantity(quantity: number){
+        this.quantity = quantity
+        this.price = this.quantity * this.product.price
+        this.ValidateAllMaterials()
+        this.ValidateItem()
+    }
+
     ValidateItem(){
         let valid = true
 
@@ -468,8 +478,11 @@ export class OrderItem {
         this.materials[materialIndex].material.entries.forEach((entry) => {
             material_entries_total_quantity += entry.quantity
         })
-        
-        if (this.materials[materialIndex].quantity > material_entries_total_quantity){
+
+        const required_quantity = this.materials[materialIndex].quantity * (this.quantity ?? 1)
+        const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(material_entries_total_quantity), Math.abs(required_quantity)) * 8
+
+        if (required_quantity > material_entries_total_quantity + availabilityTolerance){
             this.materials[materialIndex].isQuantityValid = false
         }else {
             this.materials[materialIndex].isQuantityValid = true
@@ -510,7 +523,11 @@ export class OrderItem {
             return
         }
 
-        if (this.materials[materialIndex].quantity > this.materials[materialIndex].entry.quantity){
+        const required_quantity = this.materials[materialIndex].quantity * (this.quantity ?? 1)
+        const entry_quantity = this.materials[materialIndex].entry.quantity
+        const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(entry_quantity), Math.abs(required_quantity)) * 8
+
+        if (required_quantity > entry_quantity + availabilityTolerance){
             this.materials[materialIndex].isQuantityValid = false
         }else {
             this.materials[materialIndex].isQuantityValid = true

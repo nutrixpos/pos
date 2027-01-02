@@ -15,8 +15,25 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/common/logger"
+	"github.com/nutrixpos/pos/modules/auth/middlewares"
 	"github.com/nutrixpos/pos/modules/core/services"
 )
+
+func isSuperuserRequest(config config.Config, r *http.Request) bool {
+	if !config.Auth.Enabled {
+		return true
+	}
+
+	if claims, ok := r.Context().Value(middlewares.AuthContextKey).(*middlewares.Claims); ok && claims != nil {
+		for _, role := range claims.Roles {
+			if role == "superuser" {
+				return true
+			}
+		}
+	}
+
+	return false
+}
 
 // ExportBackup returns a ZIP archive containing the whole backup, stock
 // entries, product images, sales, and orders.
@@ -29,6 +46,9 @@ func ExportBackup(config config.Config, logger logger.ILogger) http.HandlerFunc 
 			logger.Error(err.Error())
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if !isSuperuserRequest(config, r) {
+			pkg.Users = make([]services.BackupUser, 0)
 		}
 
 		tmp, err := os.CreateTemp("", "nutrix-backup-export-*.zip")
@@ -99,6 +119,23 @@ func ImportBackup(config config.Config, logger logger.ILogger) http.HandlerFunc 
 		}
 
 		backupSvc := services.BackupService{Logger: logger, Config: config}
+		if !isSuperuserRequest(config, r) {
+			preview, previewErr := backupSvc.PreviewZip(r.Context(), path)
+			if previewErr != nil {
+				logger.Error(previewErr.Error())
+				status := http.StatusInternalServerError
+				if errors.Is(previewErr, services.ErrInvalidBackup) {
+					status = http.StatusBadRequest
+				}
+				http.Error(w, previewErr.Error(), status)
+				return
+			}
+			if preview.Sections.Users > 0 || opts.Has("users") {
+				http.Error(w, "superuser authorization is required to import users", http.StatusForbidden)
+				return
+			}
+		}
+
 		result, err := backupSvc.ImportZip(r.Context(), path, opts)
 		if err != nil {
 			logger.Error(err.Error())

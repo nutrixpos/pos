@@ -10,7 +10,6 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/nutrixpos/pos/internal/testutil"
-	"github.com/nutrixpos/pos/modules/auth/middlewares"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/stretchr/testify/require"
 )
@@ -76,13 +75,6 @@ func seed(t *testing.T, env *testutil.TestEnv, collection string, docs ...interf
 		_, err := coll.InsertOne(context.Background(), doc)
 		require.NoError(t, err)
 	}
-}
-
-// withUser injects an authenticated user id into the request context so that
-// handlers resolving the user from context get a deterministic value.
-func withUser(req *http.Request, userID string) *http.Request {
-	ctx := context.WithValue(req.Context(), middlewares.AuthContextKey, &middlewares.Claims{UserID: userID})
-	return req.WithContext(ctx)
 }
 
 func newRequestWithBody(method, path string, body []byte) *http.Request {

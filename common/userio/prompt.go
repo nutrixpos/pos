@@ -116,7 +116,7 @@ func (m *BubbleTeaSeedablesPrompter) MultiChooseTree(msg string, choices []Promp
 	m.ElementsCount, m.TreeChoices = m.PropagateCounterIndexToTree(0, choices)
 
 	m.FullySelectedTreeChar = "X"
-	m.SemiSelectedTreeChar = "─"
+	m.SemiSelectedTreeChar = "-"
 	m.UnselectedTreeChar = " "
 
 	p := tea.NewProgram(m)
@@ -186,6 +186,27 @@ func ToggleSelectedTreeElement(targetindex int, tree []PromptTreeElement) (resul
 	}
 
 	return tree, found
+}
+
+// SyncParentSelections updates parent nodes so they are selected when any of
+// their descendants are selected.
+func SyncParentSelections(tree []PromptTreeElement) {
+	for index := range tree {
+		if len(tree[index].SubElements) == 0 {
+			continue
+		}
+
+		SyncParentSelections(tree[index].SubElements)
+
+		selected := false
+		for _, child := range tree[index].SubElements {
+			if child.Selected {
+				selected = true
+				break
+			}
+		}
+		tree[index].Selected = selected
+	}
 }
 
 // Init is the BubbleTea initialization function. It's called when the program starts.
@@ -291,10 +312,18 @@ func UpdateTreeSelection(m *BubbleTeaSeedablesPrompter, msg tea.Msg) (tea.Model,
 				m.cursor++
 			}
 
-		// The "enter" key and the spacebar (a literal space) toggle
-		// the selected state for the item that the cursor is pointing at.
-		case " ", "enter":
-			m.TreeChoices, _ = ToggleSelectedTreeElement(m.cursor, m.TreeChoices)
+		// The spacebar toggles the selected state for the item that the
+		// cursor is pointing at.
+		case " ":
+			var found bool
+			m.TreeChoices, found = ToggleSelectedTreeElement(m.cursor, m.TreeChoices)
+			if found {
+				SyncParentSelections(m.TreeChoices)
+			}
+
+		// The "enter" key confirms the current selection.
+		case "enter":
+			return m, tea.Quit
 
 		}
 	}
@@ -307,7 +336,7 @@ func (m *BubbleTeaSeedablesPrompter) View() string {
 	// The header
 
 	if m.IsTreeChoices {
-		return m.TreeSelectionView(0, m.Message, m.Breadcrump, m.TreeChoices, "\nPress q to return.\n")
+		return m.TreeSelectionView(0, m.Message, m.Breadcrump, m.TreeChoices, "\nSpace: toggle   Enter: confirm   q: return\n")
 	} else if m.IsConfirmation {
 		return m.ConfirmationView()
 	}
@@ -326,6 +355,63 @@ func (m *BubbleTeaSeedablesPrompter) ConfirmationView() string {
 	return output
 }
 
+type treeSelectionState int
+
+const (
+	treeSelectionNone treeSelectionState = iota
+	treeSelectionPartial
+	treeSelectionFull
+)
+
+func treeSelectionStateOf(choice PromptTreeElement) treeSelectionState {
+	if len(choice.SubElements) == 0 {
+		if choice.Selected {
+			return treeSelectionFull
+		}
+		return treeSelectionNone
+	}
+
+	fullChildren := 0
+	selectedChildren := 0
+	for _, child := range choice.SubElements {
+		switch treeSelectionStateOf(child) {
+		case treeSelectionFull:
+			fullChildren++
+			selectedChildren++
+		case treeSelectionPartial:
+			selectedChildren++
+		}
+	}
+
+	if selectedChildren == 0 {
+		return treeSelectionNone
+	}
+	if fullChildren == len(choice.SubElements) {
+		return treeSelectionFull
+	}
+	return treeSelectionPartial
+}
+
+func (m *BubbleTeaSeedablesPrompter) selectionChar(choice PromptTreeElement) string {
+	switch treeSelectionStateOf(choice) {
+	case treeSelectionFull:
+		if m.FullySelectedTreeChar != "" {
+			return m.FullySelectedTreeChar
+		}
+		return "X"
+	case treeSelectionPartial:
+		if m.SemiSelectedTreeChar != "" {
+			return m.SemiSelectedTreeChar
+		}
+		return "-"
+	default:
+		if m.UnselectedTreeChar != "" {
+			return m.UnselectedTreeChar
+		}
+		return " "
+	}
+}
+
 // TreeSelectionView renders a tree selection prompt to a string.
 func (m *BubbleTeaSeedablesPrompter) TreeSelectionView(level int, message string, breadcrump []string, choices []PromptTreeElement, finishMessage string) string {
 
@@ -338,11 +424,7 @@ func (m *BubbleTeaSeedablesPrompter) TreeSelectionView(level int, message string
 			cursor = ">" // cursor!
 		}
 
-		// Is this choice selected?
-		checked := " " // not selected
-		if choice.Selected {
-			checked = "x" // selected!
-		}
+		checked := m.selectionChar(choice)
 
 		for range level {
 			output += "   "

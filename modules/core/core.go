@@ -103,6 +103,24 @@ func (c *Core) Seed(entities []string, is_new_only bool) error {
 		}
 	}
 
+	if _, ok := seedablesMap["users"]; ok {
+		c.Logger.Info("seeding users ...")
+		err := seedService.SeedUsers()
+		if err != nil {
+			c.Logger.Error(err.Error())
+			return err
+		}
+	}
+
+	if _, ok := seedablesMap["customers"]; ok {
+		c.Logger.Info("seeding customers ...")
+		err := seedService.SeedCustomers()
+		if err != nil {
+			c.Logger.Error(err.Error())
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -115,6 +133,8 @@ func (c *Core) GetSeedables() (entities []string, err error) {
 		"materials",
 		"materialentries",
 		"categories",
+		"users",
+		"customers",
 		"settings",
 	}, nil
 }
@@ -152,9 +172,6 @@ func (c *Core) RegisterHttpHandlers(router *mux.Router, prefix string) {
 		jwtUtil := auth_mw.NewJWTUtil(c.Config.Auth.JWTSecret, c.Config.Auth.JWTExpireHrs)
 		auth_svc = auth_mw.NewInternalAuth(c.Config, jwtUtil)
 		c.Logger.Info("Using internal JWT authentication")
-	} else if c.Config.Zitadel.Enabled {
-		auth_svc = auth_mw.NewZitadelAuth(c.Config)
-		c.Logger.Info("Using Zitadel authentication")
 	} else {
 		auth_svc = auth_mw.NewNoAuth(c.Config)
 		c.Logger.Info("Authentication disabled")
@@ -206,10 +223,10 @@ func (c *Core) RegisterHttpHandlers(router *mux.Router, prefix string) {
 	router.Handle(prefix+"/api/categories", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.InsertCategory(c.Config, c.Logger), "admin"))).Methods("POST", "OPTIONS")
 	router.Handle(prefix+"/api/categories/{id}", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.DeleteCategory(c.Config, c.Logger), "admin"))).Methods("DELETE", "OPTIONS")
 	router.Handle(prefix+"/api/categories/{id}", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.UpdateCategory(c.Config, c.Logger), "admin"))).Methods("PATCH", "OPTIONS")
-	router.Handle(prefix+"/api/backups/export", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.ExportBackup(c.Config, c.Logger), "admin"))).Methods("GET", "OPTIONS")
-	router.Handle(prefix+"/api/backups/import/preview", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.PreviewBackupImport(c.Config, c.Logger), "admin"))).Methods("POST", "OPTIONS")
-	router.Handle(prefix+"/api/backups/import", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.ImportBackup(c.Config, c.Logger), "admin"))).Methods("POST", "OPTIONS")
-	router.Handle(prefix+"/api/backups/files/{filename}", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.DownloadBackupFile(c.Config, c.Logger), "admin"))).Methods("GET", "OPTIONS")
+	router.Handle(prefix+"/api/backups/export", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.ExportBackup(c.Config, c.Logger), "admin", "superuser"))).Methods("GET", "OPTIONS")
+	router.Handle(prefix+"/api/backups/import/preview", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.PreviewBackupImport(c.Config, c.Logger), "admin", "superuser"))).Methods("POST", "OPTIONS")
+	router.Handle(prefix+"/api/backups/import", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.ImportBackup(c.Config, c.Logger), "admin", "superuser"))).Methods("POST", "OPTIONS")
+	router.Handle(prefix+"/api/backups/files/{filename}", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.DownloadBackupFile(c.Config, c.Logger), "superuser"))).Methods("GET", "OPTIONS")
 	router.Handle(prefix+"/api/orders", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.GetOrders(c.Config, c.Logger), "admin", "cashier", "chef"))).Methods("GET", "OPTIONS")
 	router.Handle(prefix+"/api/orders", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.SubmitOrder(c.Config, c.Logger, c.Settings), "admin", "cashier"))).Methods("POST", "OPTIONS")
 	router.Handle(prefix+"/api/orders/{id}", core_middlewares.AllowCors(auth_svc.AllowAnyOfRoles(handlers.GetOrder(c.Config, c.Logger), "admin", "cashier", "chef"))).Methods("GET", "OPTIONS")

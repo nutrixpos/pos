@@ -39,11 +39,6 @@ auth:
   jwt_secret: "secret"
   jwt_expire_hrs: 24
   enabled: true
-zitadel:
-  domain: "zitadel"
-  port: 8080
-  key_path: "./key.json"
-  enabled: false
 serve_frontend: true
 timezone: Africa/Cairo
 env: dev
@@ -63,8 +58,6 @@ printing:
 	assert.Equal(t, "secret", cfg.Auth.JWTSecret)
 	assert.Equal(t, 24, cfg.Auth.JWTExpireHrs)
 	assert.True(t, cfg.Auth.Enabled)
-	assert.Equal(t, "zitadel", cfg.Zitadel.Domain)
-	assert.Equal(t, 8080, cfg.Zitadel.Port)
 	assert.True(t, cfg.ServeFrontEnd)
 	assert.Equal(t, "Africa/Cairo", cfg.TimeZone)
 	assert.Equal(t, "dev", cfg.Env)

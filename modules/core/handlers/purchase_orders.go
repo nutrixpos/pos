@@ -11,23 +11,10 @@ import (
 	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/common/customerrors"
 	"github.com/nutrixpos/pos/common/logger"
-	"github.com/nutrixpos/pos/modules/auth/middlewares"
+	"github.com/nutrixpos/pos/modules/auth"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"github.com/nutrixpos/pos/modules/core/services"
-	"github.com/zitadel/oidc/v3/pkg/oidc"
 )
-
-func userIDFromContext(config config.Config, r *http.Request) string {
-	if config.Auth.Enabled {
-		if claims, ok := r.Context().Value(middlewares.AuthContextKey).(*middlewares.Claims); ok {
-			return claims.UserID
-		}
-	}
-	if config.Zitadel.Enabled {
-		return r.Context().Value(middlewares.AuthContextKey).(oidc.IntrospectionResponse).Subject
-	}
-	return "0"
-}
 
 // CreatePurchaseOrder returns a HTTP handler function to create a purchase order.
 // When the order is created with auto_receive=true the goods are received
@@ -35,7 +22,7 @@ func userIDFromContext(config config.Config, r *http.Request) string {
 func CreatePurchaseOrder(config config.Config, logger logger.ILogger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 
-		user_id := userIDFromContext(config, r)
+		user_id := auth.UserIDFromContext(config, r)
 
 		request := struct {
 			Data models.PurchaseOrder `json:"data"`
@@ -177,7 +164,7 @@ func CancelPurchaseOrder(config config.Config, logger logger.ILogger) http.Handl
 func ReceivePurchaseOrder(config config.Config, logger logger.ILogger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 
-		user_id := userIDFromContext(config, r)
+		user_id := auth.UserIDFromContext(config, r)
 
 		params := mux.Vars(r)
 		purchase_order_id := params["id"]

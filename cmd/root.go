@@ -436,12 +436,24 @@ func (root *RootProcess) Execute() error {
 		},
 	}
 
+	seedModules := root.Modules
+	if len(seedModules) == 0 {
+		seedModules = map[string]modules.IBaseModule{
+			"core": &core.Core{
+				Logger:   root.Logger,
+				Config:   root.Config,
+				Prompter: root.Prompter,
+				Settings: root.Settings,
+			},
+		}
+	}
+
 	seedService := SeedProcess{
 		Config:   root.Config,
 		Logger:   root.Logger,
 		Settings: root.Settings,
 		Router:   root.Router,
-		Modules:  root.Modules,
+		Modules:  seedModules,
 	}
 
 	seedCmd, err := seedService.GetCmd(root.Prompter)

@@ -9,11 +9,14 @@ package services
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/nutrixpos/pos/common"
 	"github.com/nutrixpos/pos/common/config"
 	"github.com/nutrixpos/pos/common/logger"
 	"github.com/nutrixpos/pos/common/userio"
+	authmw "github.com/nutrixpos/pos/modules/auth/middlewares"
+	authmodels "github.com/nutrixpos/pos/modules/auth/models"
 	"github.com/nutrixpos/pos/modules/core/models"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -481,5 +484,137 @@ func (s *Seeder) SeedMaterials(seedEntries bool) error {
 		s.Logger.Info("materials inserted successfully")
 	}
 
+	return nil
+}
+
+// SeedUsers seeds demo users into the database.
+func (s *Seeder) SeedUsers() error {
+	adminHash, err := authmw.HashPassword("admin123")
+	if err != nil {
+		return err
+	}
+
+	cashierHash, err := authmw.HashPassword("cashier123")
+	if err != nil {
+		return err
+	}
+
+	now := time.Now()
+	users := []authmodels.User{
+		{
+			Username:     "admin",
+			Email:        "admin@example.com",
+			PasswordHash: adminHash,
+			Roles:        []string{"superuser"},
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		},
+		{
+			Username:     "cashier",
+			Email:        "cashier@example.com",
+			PasswordHash: cashierHash,
+			Roles:        []string{"cashier"},
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		},
+	}
+
+	client, err := common.GetDatabaseClient(s.Logger, &s.Config)
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	collection := client.Database(s.Config.Databases[0].Database).Collection("users")
+
+	count, err := collection.CountDocuments(ctx, bson.M{"username": bson.M{"$in": []string{"admin", "cashier"}}})
+	if err != nil {
+		return err
+	}
+
+	if count > 0 {
+		if s.IsNewOnly {
+			s.Logger.Info("users already seeded, skipping..")
+			return nil
+		}
+
+		confirmed, err := s.Prompter.Confirmation("users already exist, do you want to insert new documents beside the current ones ?")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return nil
+		}
+	}
+
+	newValue := make([]interface{}, len(users))
+	for i := range users {
+		newValue[i] = users[i]
+	}
+
+	if _, err := collection.InsertMany(ctx, newValue); err != nil {
+		return err
+	}
+
+	s.Logger.Info("users seeded successfully!")
+	return nil
+}
+
+// SeedCustomers seeds demo customers into the database.
+func (s *Seeder) SeedCustomers() error {
+	names := []string{"CustomerSeeded 1", "CustomerSeeded 2"}
+	customers := []models.Customer{
+		{
+			Id:      primitive.NewObjectID().Hex(),
+			Name:    names[0],
+			Phone:   "+1-555-0101",
+			Address: "101 Seeded Street, Demo City",
+		},
+		{
+			Id:      primitive.NewObjectID().Hex(),
+			Name:    names[1],
+			Phone:   "+1-555-0102",
+			Address: "102 Seeded Street, Demo City",
+		},
+	}
+
+	client, err := common.GetDatabaseClient(s.Logger, &s.Config)
+	if err != nil {
+		return err
+	}
+
+	ctx := context.Background()
+	collection := client.Database(s.Config.Databases[0].Database).Collection("customers")
+
+	count, err := collection.CountDocuments(ctx, bson.M{"name": bson.M{"$in": names}})
+	if err != nil {
+		return err
+	}
+
+	if count > 0 {
+		if s.IsNewOnly {
+			s.Logger.Info("customers already seeded, skipping..")
+			return nil
+		}
+
+		confirmed, err := s.Prompter.Confirmation("customers already exist, do you want to insert new documents beside the current ones ?")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return nil
+		}
+	}
+
+	newValue := make([]interface{}, len(customers))
+	for i := range customers {
+		newValue[i] = customers[i]
+	}
+
+	if _, err := collection.InsertMany(ctx, newValue); err != nil {
+		return err
+	}
+
+	s.Logger.Info("customers seeded successfully!")
 	return nil
 }

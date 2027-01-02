@@ -32,12 +32,6 @@ auth:
   jwt_expire_hrs: 24
   enabled: true
 
-zitadel:
-  domain: "zitadel"
-  port: 8080
-  key_path: "./mnt/zitadel-key.json" # this is the path to your zitadel key related to your root directory of backend
-  enabled: false
-
 serve_frontend: true
   
 timezone: Africa/Cairo

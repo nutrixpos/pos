@@ -101,6 +101,18 @@
                     <Checkbox v-model="sections.sales" binary inputId="section-sales" />
                     <label for="section-sales">{{ t('sales_orders') }}</label>
                   </div>
+                  <div class="col-12 md:col-6 flex align-items-center gap-2">
+                    <Checkbox v-model="sections.settings" binary inputId="section-settings" />
+                    <label for="section-settings">{{ t('backups_section_settings') }}</label>
+                  </div>
+                  <div class="col-12 md:col-6 flex align-items-center gap-2 md:pl-4">
+                    <Checkbox v-model="sections.users" binary inputId="section-users" />
+                    <label for="section-users">{{ t('backups_section_users') }}</label>
+                  </div>
+                  <div class="col-12 md:col-6 flex align-items-center gap-2">
+                    <Checkbox v-model="sections.customers" binary inputId="section-customers" />
+                    <label for="section-customers">{{ t('backups_section_customers') }}</label>
+                  </div>
                 </div>
                 <p class="text-sm text-color-secondary">{{ t('backups_dependency_note') }}</p>
 
@@ -219,6 +231,9 @@ interface BackupCounts {
   sales: number
   orders: number
   images: number
+  settings: number
+  users: number
+  customers: number
 }
 
 interface BackupPreview {
@@ -258,6 +273,9 @@ const sections = reactive({
   products: true,
   categories: true,
   sales: false,
+  settings: false,
+  users: false,
+  customers: false,
 })
 const includeStock = ref(true)
 const includeImages = ref(true)
@@ -310,7 +328,14 @@ watch(includeImages, (value) => {
 })
 
 const hasSelection = computed(
-  () => sections.materials || sections.products || sections.categories || sections.sales,
+  () =>
+    sections.materials ||
+    sections.products ||
+    sections.categories ||
+    sections.sales ||
+    sections.settings ||
+    sections.users ||
+    sections.customers,
 )
 
 const selectionLabels = computed(() => {
@@ -321,6 +346,9 @@ const selectionLabels = computed(() => {
   if (sections.products && includeImages.value) labels.push(t('backups_section_images'))
   if (sections.categories) labels.push(t('backups_section_categories'))
   if (sections.sales) labels.push(t('sales_orders'))
+  if (sections.settings) labels.push(t('backups_section_settings'))
+  if (sections.users) labels.push(t('backups_section_users'))
+  if (sections.customers) labels.push(t('backups_section_customers'))
   return labels
 })
 
@@ -339,6 +367,9 @@ const countRows = computed(() => {
       incoming: `${incoming.sales} / ${incoming.orders}`,
       current: `${current.sales} / ${current.orders}`,
     },
+    { label: t('backups_section_settings'), incoming: incoming.settings, current: current.settings },
+    { label: t('backups_section_users'), incoming: incoming.users, current: current.users },
+    { label: t('backups_section_customers'), incoming: incoming.customers, current: current.customers },
   ]
 })
 
@@ -352,6 +383,9 @@ const importedRows = computed(() => {
     { label: t('backups_section_images'), count: imported.images },
     { label: t('backups_section_categories'), count: imported.categories },
     { label: t('sales_orders'), count: `${imported.sales} / ${imported.orders}` },
+    { label: t('backups_section_settings'), count: imported.settings },
+    { label: t('backups_section_users'), count: imported.users },
+    { label: t('backups_section_customers'), count: imported.customers },
   ]
 })
 
@@ -470,6 +504,9 @@ const importBackup = () => {
   if (sections.products) selected.push('products')
   if (sections.categories) selected.push('categories')
   if (sections.sales) selected.push('sales')
+  if (sections.settings) selected.push('settings')
+  if (sections.users) selected.push('users')
+  if (sections.customers) selected.push('customers')
 
   form.append('sections', selected.join(','))
   form.append('include_stock', includeStock.value ? 'true' : 'false')

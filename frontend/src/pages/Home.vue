@@ -620,19 +620,19 @@ const increaseOrderItemQty = (index:number) => {
 
 
     const product = products.value.find(p => p.id == orderItems.value[index].product.id)
-    if (product && product.enable_inventory_consumption && product.availability < ( currentQuantity + 1)) {
+    const newTotalQuantity = currentQuantity + 1
+    const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(product?.availability ?? 0), Math.abs(newTotalQuantity)) * 8
+    if (product && product.enable_inventory_consumption && product.availability + availabilityTolerance < newTotalQuantity) {
         toast.add({severity:'warn', summary: 'Insufficient availability', detail: `${orderItems.value[index].product.name} has only ${product?.availability} left`,group: 'br'})
         return
     }
 
-    orderItems.value[index].quantity++
-    orderItems.value[index].price = orderItems.value[index].quantity * orderItems.value[index].product.price
+    orderItems.value[index].SetQuantity(orderItems.value[index].quantity + 1)
 }
 
 const decreaseOrderItemQty = (index:number) => {
     if (orderItems.value[index].quantity > 1){
-        orderItems.value[index].quantity--
-        orderItems.value[index].price = orderItems.value[index].quantity * orderItems.value[index].product.price
+        orderItems.value[index].SetQuantity(orderItems.value[index].quantity - 1)
     }else {
         orderItems.value.splice(index,1)
     }
@@ -655,6 +655,7 @@ const updateOrderItemQuantity = (index:number, event: Event) => {
 
     if (newQuantity === item.quantity) {
         input.value = String(item.quantity)
+        item.SetQuantity(item.quantity)
         return
     }
 
@@ -671,8 +672,7 @@ const updateOrderItemQuantity = (index:number, event: Event) => {
         return
     }
 
-    item.quantity = newQuantity
-    item.price = item.quantity * item.product.price
+    item.SetQuantity(newQuantity)
 }
 
 watch(new_order_delivery_customer, (new_val) => {
@@ -1211,7 +1211,9 @@ const addItem = async (item) => {
 
 
     const product = products.value.find(p => p.id == item.id)
-    if (product && product.enable_inventory_consumption && product.availability < ( currentQuantity + 1)) {
+    const newTotalQuantity = currentQuantity + 1
+    const availabilityTolerance = Number.EPSILON * Math.max(1, Math.abs(product?.availability ?? 0), Math.abs(newTotalQuantity)) * 8
+    if (product && product.enable_inventory_consumption && product.availability + availabilityTolerance < newTotalQuantity) {
         toast.add({severity:'warn', summary: 'Insufficient availability', detail: `${item.name} has only ${product?.availability} left`,group: 'br'})
         return
     }
@@ -1219,8 +1221,7 @@ const addItem = async (item) => {
 
     orderItems.value.forEach(order_item => {
         if (order_item.product.id == item.id && order_item.comment == ""){ // if same product with no comment, increase qty instead of adding new line
-            order_item.quantity++
-            order_item.price = order_item.quantity * order_item.product.price
+            order_item.SetQuantity(order_item.quantity + 1)
             exists = true
             return
         }
